@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light" data-dst="summer">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Magic Trader Academy — ICT Trading Command Center</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='5' fill='%23ffffff'/%3E%3Crect x='1.5' y='1.5' width='21' height='21' rx='4.5' stroke='%231d4ed8' stroke-width='1.5'/%3E%3Cpath d='M7 16V10M12 16V7M17 16V12' stroke='%231d4ed8' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='7' r='1.6' fill='%23047857'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./fonts/fonts.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link sr-only">Chuyển đến nội dung chính</a>
+  <div class="app-shell">
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+    <!-- Sticky Left Navigation Rail (250px) -->
+    <aside id="sidebar" class="sidebar" aria-label="Điều hướng chính">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <rect x="2" y="2" width="20" height="20" rx="5" stroke="currentColor" stroke-width="1.8" />
+            <path d="M7 16V10M12 16V7M17 16V12" stroke="var(--accent-cyan)" stroke-width="2" stroke-linecap="round" />
+            <circle cx="12" cy="7" r="1.5" fill="var(--accent-amber)" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">Magic Trader</span>
+          <span class="brand-sub">ICT Command Center</span>
+        </div>
+        <button id="sidebar-close-btn" class="btn-icon sidebar-close-btn" type="button" aria-label="Đóng menu" aria-controls="sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <div class="sidebar-group-label">Trading Terminal</div>
+        <nav id="main-nav" class="sidebar-nav">
+          <button class="nav-item active" id="nav-dashboard" type="button" data-view="dashboard">
+            <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3.5 2" stroke-linecap="round" />
+            </svg>
+            <span class="nav-label">Tổng Quan &amp; Phiên</span>
+            <span class="nav-badge" id="nav-badge-session">LIVE</span>
+          </button>
+
+          <button class="nav-item" id="nav-signals" type="button" data-view="signals">
+            <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M3 3v18h18" stroke-linecap="round" />
+              <path d="M7 16v-5M12 16V7M17 16v-7" stroke-linecap="round" />
+              <circle cx="17" cy="5.5" r="1.5" fill="var(--accent-emerald)" stroke="none" />
+            </svg>
+            <span class="nav-label">Biểu Đồ &amp; Tín Hiệu</span>
+            <span class="nav-badge mono" id="nav-badge-signals">0</span>
+          </button>
+
+          <button class="nav-item" id="nav-checklist" type="button" data-view="checklist">
+            <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M9 11l3 3L22 4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" stroke-linecap="round" />
+            </svg>
+            <span class="nav-label">Checklist Vào Lệnh</span>
+            <span class="nav-kbd">6B</span>
+          </button>
+
+          <button class="nav-item" id="nav-calculator" type="button" data-view="calculator">
+            <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="4" y="2" width="16" height="20" rx="2" />
+              <path d="M8 6h8M8 11h2M14 11h2M8 15h2M14 15h2M8 19h8" stroke-linecap="round" />
+            </svg>
+            <span class="nav-label">Tính Lot &amp; Fibo 0.25</span>
+          </button>
+
+          <button class="nav-item" id="nav-journal" type="button" data-view="journal">
+            <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" stroke-linecap="round" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              <path d="M8 7h8M8 11h6" stroke-linecap="round" />
+            </svg>
+            <span class="nav-label">Nhật Ký Giao Dịch</span>
+            <span class="nav-badge mono" id="nav-badge-trades">11</span>
+          </button>
+
+          <button class="nav-item" id="nav-analytics" type="button" data-view="analytics">
+            <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M3 3v18h18" stroke-linecap="round" />
+              <path d="M7 14l4-4 4 3 5-7" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="nav-label">Phân Tích Hiệu Suất</span>
+          </button>
+
+          <button class="nav-item" id="nav-knowledge" type="button" data-view="knowledge">
+            <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+            </svg>
+            <span class="nav-label">Kho Kiến Thức ICT</span>
+            <span class="nav-kbd">28</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-group-label">Truy Cập Nhanh</div>
+        <div class="sidebar-quick-list">
+          <button
+            class="quick-link"
+            id="btn-quick-diagrams"
+            type="button"
+            data-quick-view="knowledge"
+            data-quick-tab="diagrams"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <path d="M21 15l-5-5L5 21" />
+            </svg>
+            <span>7 Sơ Đồ Kỹ Thuật</span>
+          </button>
+
+          <button
+            class="quick-link"
+            id="btn-quick-playbook"
+            type="button"
+            data-quick-view="knowledge"
+            data-quick-tab="library"
+            data-doc-path="05_Chien_Luoc_va_So_Do_ICT/CHIEN_LUOC_GIAO_DICH_ICT_HOAN_CHINH.md"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <path d="M14 2v6h6M8 13h8M8 17h6" stroke-linecap="round" />
+            </svg>
+            <span>Playbook Chiến Lược</span>
+          </button>
+
+          <button
+            class="quick-link"
+            id="btn-quick-tracker"
+            type="button"
+            data-quick-view="knowledge"
+            data-quick-tab="tracker"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M12 20V10M18 20V4M6 20v-4" stroke-linecap="round" />
+            </svg>
+            <span>Lộ Trình 4 Tuần &amp; Drive</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-account-box" id="sidebar-account-info">
+          <div class="account-row">
+            <span class="text-muted">Vốn chuẩn</span>
+            <span class="mono fw-600" id="sidebar-balance">$100,000</span>
+          </div>
+          <div class="account-row">
+            <span class="text-muted">Risk / lệnh (1R)</span>
+            <span class="mono fw-600 text-cyan" id="sidebar-risk">$500 (0.5%)</span>
+          </div>
+        </div>
+        <div class="api-status-row" id="api-status-badge">
+          <span class="status-dot" id="api-status-dot"></span>
+          <span class="api-status-text" id="api-status-text">Đang kết nối API...</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Column -->
+    <div class="app-main">
+      <!-- Top Utility Bar -->
+      <header id="top-utility-bar" class="topbar">
+        <div class="topbar-left">
+          <button id="sidebar-toggle" class="btn-icon mobile-menu-btn" type="button" aria-label="Mở menu điều hướng" aria-expanded="false" aria-controls="sidebar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 6h18M3 12h18M3 18h18" stroke-linecap="round" />
+            </svg>
+          </button>
+
+          <div class="clock-pill" id="clock-vn-wrap" title="Giờ Việt Nam (UTC+7) — chuẩn lịch phiên Academy">
+            <span class="clock-tag">VN UTC+7</span>
+            <span class="clock-time mono" id="clock-vn-time">--:--:--</span>
+            <span class="clock-date" id="clock-vn-date">--/--</span>
+          </div>
+
+          <div class="clock-pill" id="clock-ny-wrap" title="Giờ New York (America/New_York)">
+            <span class="clock-tag">NY</span>
+            <span class="clock-time mono" id="clock-ny-time">--:--:--</span>
+            <span class="clock-zone" id="clock-ny-zone">EST</span>
+          </div>
+
+          <button
+            id="dst-toggle-btn"
+            class="dst-toggle"
+            type="button"
+            data-dst="summer"
+            aria-pressed="false"
+            title="Chuyển đổi lịch phiên Mùa Hè (DST) và Mùa Đông (+1h Âu/Mỹ)"
+          >
+            <span class="dst-dot" aria-hidden="true"></span>
+            <span id="dst-toggle-label">Mùa Hè (DST)</span>
+          </button>
+        </div>
+
+        <div class="topbar-right">
+          <div class="status-pill status-pill-neutral" id="active-session-pill" title="Phiên giao dịch ICT hiện tại">
+            <span class="pill-dot" id="active-session-dot"></span>
+            <span id="active-session-text">Đang tải phiên...</span>
+          </div>
+
+          <div class="status-pill status-pill-amber" id="ny-gate-badge" title="Mốc lọc cứng 20:30 Mùa Hè / 21:30 Mùa Đông">
+            <span class="pill-kicker" id="ny-gate-label">NY Open 20:30</span>
+            <span class="mono fw-600" id="ny-gate-countdown">--:--:--</span>
+          </div>
+
+          <div class="status-pill status-pill-cyan" id="futures-cutoff-badge" title="Luật đóng lệnh bắt buộc lúc 00:00 đêm cho quỹ Futures">
+            <span class="pill-kicker">Cắt 00:00</span>
+            <span class="mono fw-600" id="futures-cutoff-countdown">--:--:--</span>
+          </div>
+
+          <div class="status-pill status-pill-emerald" id="discipline-badge" title="Kỷ luật tối đa 2 lệnh/ngày (Kinh nghiệm #4)">
+            <span id="discipline-badge-text">KN #4: 0/2 lệnh</span>
+          </div>
+
+          <button
+            id="theme-toggle-btn"
+            class="theme-toggle"
+            type="button"
+            aria-label="Chuyển giao diện Sáng / Tối"
+            aria-pressed="false"
+            title="Chuyển giao diện Tối / Sáng"
+          >
+            <svg id="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" hidden>
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" stroke-linecap="round" />
+            </svg>
+            <svg id="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            <span id="theme-toggle-label">Tối</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- SPA View Containers -->
+      <main id="main-content" class="main-content" tabindex="-1">
+        <section id="view-dashboard" class="view-section active" data-view="dashboard"></section>
+        <section id="view-signals" class="view-section" data-view="signals" hidden></section>
+        <section id="view-checklist" class="view-section" data-view="checklist" hidden></section>
+        <section id="view-calculator" class="view-section" data-view="calculator" hidden></section>
+        <section id="view-journal" class="view-section" data-view="journal" hidden></section>
+        <section id="view-analytics" class="view-section" data-view="analytics" hidden></section>
+        <section id="view-knowledge" class="view-section" data-view="knowledge" hidden></section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Global Image Lightbox Modal -->
+  <div id="lightbox-modal" class="lightbox-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="lightbox-caption">
+    <div class="lightbox-dialog">
+      <div class="lightbox-header">
+        <div class="lightbox-caption" id="lightbox-caption">Xem ảnh chi tiết</div>
+        <div class="lightbox-actions">
+          <div class="lightbox-zoom-group" role="group" aria-label="Điều khiển thu phóng ảnh">
+            <button id="lightbox-zoom-out" class="btn btn-sm btn-ghost lightbox-step-btn" type="button" aria-label="Thu nhỏ ảnh" title="Thu nhỏ (-)">−</button>
+            <button id="lightbox-zoom-level" class="lightbox-zoom-readout" type="button" title="Bấm để về kích thước vừa khung (0)" aria-label="Mức phóng to hiện tại">100%</button>
+            <button id="lightbox-zoom-in" class="btn btn-sm btn-ghost lightbox-step-btn" type="button" aria-label="Phóng to ảnh" title="Phóng to (+)">+</button>
+          </div>
+          <button id="lightbox-zoom-btn" class="btn btn-sm btn-secondary" type="button">Phóng to 1:1</button>
+          <button id="lightbox-reset-btn" class="btn btn-sm btn-ghost" type="button" title="Đặt lại vị trí và tỷ lệ (0)">Đặt lại</button>
+          <a id="lightbox-open-raw" class="btn btn-sm btn-ghost" href="#" target="_blank" rel="noopener">Mở tab mới ↗</a>
+          <button id="lightbox-close" class="btn-icon" type="button" aria-label="Đóng ảnh (Esc)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="lightbox-body" id="lightbox-body">
+        <img id="lightbox-img" src="" alt="" draggable="false" />
+        <div class="lightbox-hint-bar" aria-hidden="true">Giữ chuột &amp; kéo để di chuyển · Cuộn để phóng to/thu nhỏ · Nhấp đúp để đổi 1:1</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="./vendor/lightweight-charts.standalone.production.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

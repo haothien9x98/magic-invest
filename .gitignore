@@ -1,0 +1,11 @@
+# Secrets, live user trade data & Discord/Telegram/OANDA credentials (NEVER commit!)
+web-app/data/
+
+# GitHub Pages build outputs, dependencies & local temp logs
+_site/
+docs/
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+*.tmp-*

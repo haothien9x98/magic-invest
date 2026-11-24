@@ -1,0 +1,14 @@
+{
+  "name": "magic-trader-ict-hub",
+  "version": "1.0.0",
+  "description": "Magic Trader Academy — ICT Trading Command Center & Knowledge Hub",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "build:pages": "node scripts/build-pages.mjs --out ../_site"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
