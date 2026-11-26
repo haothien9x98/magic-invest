@@ -7,9 +7,9 @@
 import { isStaticMode } from './api.js';
 
 const ASSET_LABELS = {
-  US100: { name: 'US100 / Nasdaq', tvSymbol: 'NASDAQ:NDX', short: 'US100' },
-  SP500: { name: 'SP500 / S&P 500', tvSymbol: 'SP:SPX', short: 'SP500' },
   XAUUSD: { name: 'XAUUSD / Gold', tvSymbol: 'OANDA:XAUUSD', short: 'XAUUSD' },
+  US100: { name: 'NAS100 (US100)', tvSymbol: 'NASDAQ:NDX', short: 'NAS100' },
+  SP500: { name: 'SP500 / S&P 500', tvSymbol: 'SP:SPX', short: 'SP500' },
 };
 
 const TIMEFRAMES = ['M1', 'M4', 'M5', 'M15', 'H1', '7H'];
@@ -141,7 +141,7 @@ export async function initSignals(container, ctx) {
     asset: 'US100',
     timeframe: 'M4',
     chartMode: 'lightweight', // 'lightweight' | 'tv_widget'
-    radarFilter: 'all', // 'all' | 'top' | 'Buy' | 'Sell'
+    radarFilter: 'aplus_focus', // 'aplus_focus' | 'XAUUSD' | 'US100' | 'all' | 'Buy' | 'Sell'
     settingsOpen: false,
     snapshot: null,
     config: null,
@@ -152,6 +152,28 @@ export async function initSignals(container, ctx) {
     loading: true,
     lastSseConnected: false,
   };
+
+  function getFocusConfig() {
+    const rawFocus = state.config?.alerts?.focusAssets;
+    const focusAssets =
+      Array.isArray(rawFocus) && rawFocus.length > 0
+        ? rawFocus.map((a) => String(a).toUpperCase())
+        : ['XAUUSD', 'US100'];
+    const minScore = Number.isFinite(Number(state.config?.alerts?.minQualityScore))
+      ? Number(state.config.alerts.minQualityScore)
+      : 80;
+    return { focusAssets, minScore };
+  }
+
+  function isCleanAPlusFocusSignal(sig) {
+    if (!sig) return false;
+    const { focusAssets, minScore } = getFocusConfig();
+    const isClean =
+      String(sig.grade || '').toUpperCase() === 'A+' &&
+      (!Array.isArray(sig.warnings) || sig.warnings.length === 0);
+    const meetsScore = sig.qualityScore == null || Number(sig.qualityScore) >= minScore;
+    return isClean && focusAssets.includes(String(sig.asset || '').toUpperCase()) && meetsScore;
+  }
 
   let chart = null;
   let candleSeries = null;
@@ -234,14 +256,16 @@ export async function initSignals(container, ctx) {
             <div class="sig-radar-header">
               <div class="flex-between">
                 <div>
-                  <div class="card-title">Radar Tín Hiệu Tự Động</div>
-                  <div class="text-xs text-muted" id="sig-radar-subtitle">Quét M4 Engulfing/Cemented &amp; 7H CRT M5</div>
+                  <div class="card-title">Radar Tín Hiệu A+ Chọn Lọc</div>
+                  <div class="text-xs text-muted" id="sig-radar-subtitle">Tập trung XAUUSD &amp; NAS100 · Hạng A+ ≥ 80đ</div>
                 </div>
                 <button type="button" class="btn btn-xs btn-ghost" id="sig-btn-clear-signals">Xóa log</button>
               </div>
               <div class="sig-tf-group" id="sig-radar-filters">
+                <button type="button" class="sig-tf-btn ${state.radarFilter === 'aplus_focus' ? 'active' : ''}" data-rfilter="aplus_focus">⭐ A+ XAU/NAS</button>
+                <button type="button" class="sig-tf-btn ${state.radarFilter === 'XAUUSD' ? 'active' : ''}" data-rfilter="XAUUSD">XAUUSD</button>
+                <button type="button" class="sig-tf-btn ${state.radarFilter === 'US100' ? 'active' : ''}" data-rfilter="US100">NAS100</button>
                 <button type="button" class="sig-tf-btn ${state.radarFilter === 'all' ? 'active' : ''}" data-rfilter="all">Tất cả</button>
-                <button type="button" class="sig-tf-btn ${state.radarFilter === 'top' ? 'active' : ''}" data-rfilter="top">A+ / A</button>
                 <button type="button" class="sig-tf-btn ${state.radarFilter === 'Buy' ? 'active' : ''}" data-rfilter="Buy">Buy</button>
                 <button type="button" class="sig-tf-btn ${state.radarFilter === 'Sell' ? 'active' : ''}" data-rfilter="Sell">Sell</button>
               </div>
@@ -554,23 +578,28 @@ export async function initSignals(container, ctx) {
 
     const tickerGrid = container.querySelector('#sig-ticker-grid');
     if (tickerGrid) {
-      tickerGrid.innerHTML = ['US100', 'SP500', 'XAUUSD']
+      const { focusAssets } = getFocusConfig();
+      tickerGrid.innerHTML = ['XAUUSD', 'US100', 'SP500']
         .map((asset) => {
           const spec = ASSET_LABELS[asset];
           const q = quotes[asset];
           const barsCount = status?.barCounts?.[asset] || 0;
           const isActive = state.asset === asset;
+          const isFocus = focusAssets.includes(asset);
           const chg = Number(q?.changePct || 0);
           const chgBadge =
             chg >= 0
               ? `<span class="badge badge-win mono">+${chg.toFixed(2)}%</span>`
               : `<span class="badge badge-loss mono">${chg.toFixed(2)}%</span>`;
+          const focusPill = isFocus
+            ? '<span class="sig-ticker-focus-badge">⭐ Trọng tâm A+</span>'
+            : '<span class="sig-ticker-peer-badge">SMT Peer</span>';
 
           return `
-            <button type="button" class="sig-ticker-card ${isActive ? 'active' : ''}" data-select-asset="${asset}">
+            <button type="button" class="sig-ticker-card ${isFocus ? 'focus' : ''} ${isActive ? 'active' : ''}" data-select-asset="${asset}">
               <div class="sig-ticker-head">
                 <span class="sig-ticker-name">${escapeHtml(spec.name)}</span>
-                ${q ? chgBadge : '<span class="badge badge-neutral">Chưa có nến</span>'}
+                <div style="display:flex;align-items:center;gap:4px;">${focusPill}${q ? chgBadge : '<span class="badge badge-neutral">Chưa có nến</span>'}</div>
               </div>
               <div class="sig-ticker-price">${q ? fmtPrice(q.last, asset) : '--'}</div>
               <div class="sig-ticker-meta">
@@ -590,6 +619,9 @@ export async function initSignals(container, ctx) {
     if (!bar || !snap) return;
     const g = snap.guardrails || {};
     const lv = snap.levels || {};
+    const { focusAssets, minScore } = getFocusConfig();
+    const minGrade = state.config?.alerts?.minGrade || 'A+';
+    const focusLabel = focusAssets.map((a) => (a === 'US100' ? 'NAS100' : a)).join(' & ');
 
     bar.innerHTML = `
       <div class="sig-guard-item ${g.ny2030Blocked ? 'warn' : 'ok'}">
@@ -605,7 +637,7 @@ export async function initSignals(container, ctx) {
         }</span>
       </div>
       <div class="sig-guard-item ${g.smtState && g.smtState !== 'none' ? 'ok' : ''}">
-        <strong>SMT (US100 vs SP500)</strong><br />
+        <strong>SMT (NAS100 vs SP500)</strong><br />
         <span class="text-secondary">${escapeHtml(g.smtMessage || 'Chưa phân kỳ')}</span>
       </div>
       <div class="sig-guard-item ${g.nearFuturesCutoff ? 'warn' : ''}">
@@ -614,14 +646,28 @@ export async function initSignals(container, ctx) {
           lv.op7h ? `OP: ${fmtPrice(lv.op7h.price, state.asset)}` : 'Chưa đủ dữ liệu OP 7H'
         } ${g.nearFuturesCutoff ? '· SẮP 00:00 CẮT LỆNH!' : ''}</span>
       </div>
+      <div class="sig-guard-item ${g.inKillzone ? 'ok' : ''}">
+        <strong>Chọn Lọc A+ (${escapeHtml(focusLabel)})</strong><br />
+        <span class="text-secondary">${escapeHtml(g.killzoneLabel || 'Ngoài Killzone')}${g.atrPoints ? ` · ATR M4 ${g.atrPoints}pt` : ''} · Ngưỡng ${escapeHtml(minGrade)} ≥ ${minScore}đ</span>
+      </div>
     `;
   }
 
   function renderRadarList() {
     const listEl = container.querySelector('#sig-radar-list');
     if (!listEl) return;
+    const { focusAssets, minScore } = getFocusConfig();
+    const subtitleEl = container.querySelector('#sig-radar-subtitle');
+    const aPlusFocusCount = state.signals.filter(isCleanAPlusFocusSignal).length;
+    if (subtitleEl) {
+      const focusNames = focusAssets.map((a) => (a === 'US100' ? 'NAS100' : a)).join(' & ');
+      subtitleEl.textContent = `Tập trung ${focusNames} · ${aPlusFocusCount} kèo A+ đạt ≥ ${minScore}đ`;
+    }
 
     const filtered = state.signals.filter((s) => {
+      if (state.radarFilter === 'aplus_focus') return isCleanAPlusFocusSignal(s);
+      if (state.radarFilter === 'XAUUSD') return s.asset === 'XAUUSD';
+      if (state.radarFilter === 'US100') return s.asset === 'US100';
       if (state.radarFilter === 'top') return s.grade === 'A+' || s.grade === 'A';
       if (state.radarFilter === 'Buy') return s.direction === 'Buy';
       if (state.radarFilter === 'Sell') return s.direction === 'Sell';
@@ -629,11 +675,15 @@ export async function initSignals(container, ctx) {
     });
 
     if (filtered.length === 0) {
+      const emptyTitle =
+        state.radarFilter === 'aplus_focus'
+          ? 'Chưa có kèo A+ đạt ngưỡng lọc trên XAUUSD / NAS100'
+          : 'Chưa có tín hiệu khớp bộ lọc';
       listEl.innerHTML = `
         <div class="empty-state" style="padding:24px 12px;">
-          <div class="empty-state-title" style="font-size:14px;">Chưa có tín hiệu khớp bộ lọc</div>
+          <div class="empty-state-title" style="font-size:14px;">${emptyTitle}</div>
           <p class="empty-state-desc" style="font-size:12px;">
-            Radar đang theo dõi nến M4 (Engulfing / Cemented) &amp; M5 (CSD / iFVG / 7H OP) trên US100, SP500 và XAUUSD. Bấm <strong>Bắn tín hiệu thử</strong> để kiểm tra luồng cảnh báo ngay.
+            Radar đang chấm điểm A+ (≥ ${minScore}/100) theo Keylevel Phiên/H1, Killzone, Fibo 0.25, 7H OP &amp; SMT. Chuyển tab <strong>Tất cả</strong> để xem cả kèo A/B/Bị lọc hoặc bấm <strong>Bắn tín hiệu thử</strong>.
           </p>
         </div>
       `;
@@ -643,15 +693,21 @@ export async function initSignals(container, ctx) {
     listEl.innerHTML = filtered
       .map((sig) => {
         const isBlocked = sig.grade === 'BLOCKED' || (sig.warnings && sig.warnings.length > 0);
+        const isAPlus = !isBlocked && String(sig.grade || '').toUpperCase() === 'A+';
         const cls = isBlocked ? 'blocked' : sig.direction === 'Buy' ? 'buy' : 'sell';
+        const aPlusCls = isAPlus ? 'aplus' : '';
         const isSel = sig.id === state.selectedSignalId;
+        const assetLabel = sig.asset === 'US100' ? 'NAS100 (US100)' : sig.asset;
         const dirBadge =
           sig.direction === 'Buy'
             ? '<span class="badge badge-win">BUY</span>'
             : '<span class="badge badge-loss">SELL</span>';
+        const scorePart = sig.qualityScore != null ? ` · ${Math.round(sig.qualityScore)}/100` : '';
         const gradeBadge = isBlocked
           ? '<span class="badge badge-amber">BỊ LỌC</span>'
-          : `<span class="badge badge-cyan mono">Hạng ${escapeHtml(sig.grade)}</span>`;
+          : isAPlus
+            ? `<span class="badge badge-win mono" title="${escapeHtml(sig.probabilityLabel || 'Xác suất cao A+')}">⭐ A+${escapeHtml(scorePart)}</span>`
+            : `<span class="badge badge-cyan mono">Hạng ${escapeHtml(sig.grade)}${escapeHtml(scorePart)}</span>`;
         const deliveryItems = Array.isArray(sig.delivery)
           ? sig.delivery.filter((d) => d && !d.skipped)
           : [];
@@ -708,12 +764,23 @@ export async function initSignals(container, ctx) {
           : '';
 
         const headerDateTime = formatSignalDateTimeVn(sig);
+        const sb = sig.scoreBreakdown;
+        const scoreStripHtml = sb
+          ? `<div class="sig-score-strip" title="Điểm chất lượng 5 trụ cột A+ (thang 100)">
+               <span class="sig-score-pill">TK ${sb.liquidity}/25</span>
+               <span class="sig-score-pill">KZ ${sb.killzone}/20</span>
+               <span class="sig-score-pill">Nến ${sb.execution}/20</span>
+               <span class="sig-score-pill">HTF ${sb.htfContext}/20</span>
+               <span class="sig-score-pill">SMT/SL ${sb.smtAndRisk}/15</span>
+               ${sig.probabilityLabel ? `<span class="sig-score-pill" style="color:var(--accent-emerald)">${escapeHtml(sig.probabilityLabel)}</span>` : ''}
+             </div>`
+          : '';
 
         return `
-          <article class="sig-signal-item ${cls} ${isSel ? 'selected' : ''}" data-sig-id="${escapeHtml(sig.id)}">
+          <article class="sig-signal-item ${cls} ${aPlusCls} ${isSel ? 'selected' : ''}" data-sig-id="${escapeHtml(sig.id)}">
             <div class="flex-between">
               <div class="flex-wrap gap-1" style="display:flex;align-items:center;gap:6px;">
-                <strong class="mono">${escapeHtml(sig.asset)}</strong>
+                <strong class="mono">${escapeHtml(assetLabel)}</strong>
                 ${dirBadge}
                 <span class="badge badge-neutral mono">${escapeHtml(sig.timeframe)}</span>
                 ${
@@ -727,7 +794,9 @@ export async function initSignals(container, ctx) {
             </div>
 
             <div class="text-xs fw-600" style="color:var(--text-primary);">${escapeHtml(sig.pattern)} · <span class="text-muted">${escapeHtml(sig.model)}</span></div>
-            <div class="text-xs text-muted">Nến ${escapeHtml(sig.timeLabel)}${detected ? ` · Phát hiện ${escapeHtml(detected)}` : ''} · ${escapeHtml(sig.sessionLabel || '')}</div>
+            <div class="text-xs text-muted">Nến ${escapeHtml(sig.timeLabel)}${detected ? ` · Phát hiện ${escapeHtml(detected)}` : ''}${sig.killzoneLabel ? ` · ${escapeHtml(sig.killzoneLabel)}` : ''}${sig.sessionLabel ? ` · ${escapeHtml(sig.sessionLabel)}` : ''}</div>
+
+            ${scoreStripHtml}
 
             <div class="sig-levels-grid mono">
               <div class="sig-level-cell"><span>Entry</span><strong>${fmtPrice(sig.entryPrice, sig.asset)}</strong></div>
@@ -879,7 +948,7 @@ export async function initSignals(container, ctx) {
 
           <!-- Column 3: Alerts (Web / Telegram / Discord) -->
           <div class="sig-settings-sub">
-            <div class="card-title" style="font-size:13.5px;">3. Kênh Thông Báo &amp; Bộ Lọc Tín Hiệu</div>
+            <div class="card-title" style="font-size:13.5px;">3. Kênh Thông Báo &amp; Bộ Lọc A+ Xác Suất Cao</div>
             <div class="flex-wrap" style="display:flex;gap:10px;flex-wrap:wrap;">
               <label class="chip-toggle">
                 <input type="checkbox" id="cfg-alert-sound" ${cfg.alerts?.webSound !== false ? 'checked' : ''} />
@@ -897,15 +966,58 @@ export async function initSignals(container, ctx) {
                 <input type="checkbox" id="cfg-filter-fvg" ${cfg.alerts?.enableFvgChainFilter !== false ? 'checked' : ''} />
                 <span>Cảnh báo chuỗi FVG</span>
               </label>
+              <label class="chip-toggle">
+                <input type="checkbox" id="cfg-filter-killzone" ${cfg.alerts?.requireKillzone !== false ? 'checked' : ''} />
+                <span>Chỉ A+ trong Killzone</span>
+              </label>
+              <label class="chip-toggle">
+                <input type="checkbox" id="cfg-filter-candle-force" ${cfg.alerts?.enableCandleForceFilter !== false ? 'checked' : ''} />
+                <span>Lọc lực nến Fibo 0.25</span>
+              </label>
+              <label class="chip-toggle">
+                <input type="checkbox" id="cfg-filter-sl-vol" ${cfg.alerts?.enableSlVolatilityFilter !== false ? 'checked' : ''} />
+                <span>Lọc SL chuẩn ATR</span>
+              </label>
             </div>
 
             <div class="form-group">
-              <label class="form-label" for="cfg-min-grade">Hạng tối thiểu gửi Telegram / Discord</label>
-              <select id="cfg-min-grade" class="select">
-                <option value="B" ${cfg.alerts?.minGrade === 'B' ? 'selected' : ''}>Từ Hạng B trở lên (Đầy đủ)</option>
-                <option value="A" ${cfg.alerts?.minGrade === 'A' ? 'selected' : ''}>Chỉ Hạng A &amp; A+ (Chọn lọc)</option>
-                <option value="A+" ${cfg.alerts?.minGrade === 'A+' ? 'selected' : ''}>Chỉ Hạng A+ (Hội tụ cao + SMT)</option>
-              </select>
+              <label class="form-label">Cặp tiền tập trung gửi tín hiệu (SP500 luôn chạy ngầm tính SMT cho NAS100)</label>
+              <div class="flex-wrap" style="display:flex;gap:8px;flex-wrap:wrap;">
+                <label class="chip-toggle">
+                  <input type="checkbox" id="cfg-focus-xauusd" ${(!Array.isArray(cfg.alerts?.focusAssets) || cfg.alerts.focusAssets.includes('XAUUSD')) ? 'checked' : ''} />
+                  <span>XAUUSD (Vàng)</span>
+                </label>
+                <label class="chip-toggle">
+                  <input type="checkbox" id="cfg-focus-us100" ${(!Array.isArray(cfg.alerts?.focusAssets) || cfg.alerts.focusAssets.includes('US100')) ? 'checked' : ''} />
+                  <span>NAS100 (US100)</span>
+                </label>
+                <label class="chip-toggle">
+                  <input type="checkbox" id="cfg-focus-sp500" ${(Array.isArray(cfg.alerts?.focusAssets) && cfg.alerts.focusAssets.includes('SP500')) ? 'checked' : ''} />
+                  <span>SP500</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="form-group">
+                <label class="form-label" for="cfg-min-grade">Hạng tối thiểu gửi ngoài</label>
+                <select id="cfg-min-grade" class="select">
+                  <option value="A+" ${(cfg.alerts?.minGrade || 'A+') === 'A+' ? 'selected' : ''}>Chỉ Hạng A+ (Xác suất cao)</option>
+                  <option value="A" ${cfg.alerts?.minGrade === 'A' ? 'selected' : ''}>Hạng A &amp; A+ (Chọn lọc)</option>
+                  <option value="B" ${cfg.alerts?.minGrade === 'B' ? 'selected' : ''}>Từ Hạng B trở lên (Đầy đủ)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="cfg-min-score">Điểm A+ tối thiểu (100đ)</label>
+                <select id="cfg-min-score" class="select">
+                  ${[70, 75, 80, 85, 90]
+                    .map(
+                      (sc) =>
+                        `<option value="${sc}" ${Number(cfg.alerts?.minQualityScore ?? 80) === sc ? 'selected' : ''}>≥ ${sc}/100 điểm${sc === 80 ? ' (Khuyên dùng)' : ''}</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
             </div>
 
             <div style="border-top:1px solid var(--border-subtle);padding-top:8px;">
@@ -1283,8 +1395,19 @@ export async function initSignals(container, ctx) {
           alerts: {
             webSound: panel.querySelector('#cfg-alert-sound').checked,
             webBrowserNotification: panel.querySelector('#cfg-alert-notif').checked,
+            requireKillzone: panel.querySelector('#cfg-filter-killzone')?.checked !== false,
             enable2030Filter: panel.querySelector('#cfg-filter-2030').checked,
             enableFvgChainFilter: panel.querySelector('#cfg-filter-fvg').checked,
+            enableCandleForceFilter: panel.querySelector('#cfg-filter-candle-force')?.checked !== false,
+            enableSlVolatilityFilter: panel.querySelector('#cfg-filter-sl-vol')?.checked !== false,
+            focusAssets: (() => {
+              const sel = [];
+              if (panel.querySelector('#cfg-focus-xauusd')?.checked) sel.push('XAUUSD');
+              if (panel.querySelector('#cfg-focus-us100')?.checked) sel.push('US100');
+              if (panel.querySelector('#cfg-focus-sp500')?.checked) sel.push('SP500');
+              return sel.length > 0 ? sel : ['XAUUSD', 'US100'];
+            })(),
+            minQualityScore: Number(panel.querySelector('#cfg-min-score')?.value || 80),
             minGrade: panel.querySelector('#cfg-min-grade').value,
             telegram: {
               enabled: panel.querySelector('#cfg-tg-enabled').checked,

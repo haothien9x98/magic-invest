@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import https from 'node:https';
 import { isValidDiscordWebhookUrl } from './market-config.js';
 import { buildSignalRationale } from './chart-snapshot.js';
+import { formatAssetDisplayName } from './ict-engine.js';
 
 const TELEGRAM_TOKEN_RE = /^\d+:[A-Za-z0-9_-]{20,120}$/;
 
@@ -142,16 +143,26 @@ export function formatSignalDateTimeVn(signal) {
 export function formatSignalText(signal, { isTest = false } = {}) {
   const dirIcon = signal.direction === 'Buy' ? '🟢 MUA (BUY)' : '🔴 BÁN (SELL)';
   const prefix = isTest ? '🧪 [TIN THỬ] ' : '🚨 ';
+  const assetDisplay = formatAssetDisplayName(signal.asset);
   const dateTimeVn = formatSignalDateTimeVn(signal);
   const rationale = buildSignalRationale(signal).slice(0, 2);
+  const scoreMeta =
+    signal.qualityScore != null
+      ? ` · Điểm A+: ${signal.qualityScore}/100${signal.probabilityLabel ? ` (${signal.probabilityLabel})` : ''}`
+      : '';
   const lines = [
-    `${prefix}MAGIC TRADER ICT · ${signal.asset} [${signal.timeframe}] · ${dateTimeVn}`,
-    `${dirIcon} · ${signal.pattern} (${signal.model}) · Hạng: ${signal.grade}`,
-    `⏱ Thời gian VN: ${dateTimeVn}${signal.sessionLabel ? ` · ${signal.sessionLabel}` : ''}`,
+    `${prefix}MAGIC TRADER ICT · ${assetDisplay} [${signal.timeframe}] · ${dateTimeVn}`,
+    `${dirIcon} · ${signal.pattern} (${signal.model}) · Hạng: ${signal.grade}${scoreMeta}`,
+    `⏱ Thời gian VN: ${dateTimeVn}${signal.killzoneLabel ? ` · Killzone: ${signal.killzoneLabel}` : ''}${signal.sessionLabel ? ` · ${signal.sessionLabel}` : ''}`,
     `🎯 Entry: ${signal.entryPrice} | SL: ${signal.slPrice} (${signal.slPoints} pts)`,
     `✂️ Bóp SL (nến xác nhận): ${signal.tightSlPrice}`,
     `✅ TP 1.5R: ${signal.tp15R} | TP 2R: ${signal.tp2R}`,
     `🧩 Hợp lưu: ${(signal.confluences || []).join(', ') || 'Chuẩn mô hình'}`,
+    ...(signal.scoreBreakdown
+      ? [
+          `📊 Trụ cột (100đ): Thanh khoản ${signal.scoreBreakdown.liquidity}/25 · Killzone ${signal.scoreBreakdown.killzone}/20 · Nến ${signal.scoreBreakdown.execution}/20 · HTF ${signal.scoreBreakdown.htfContext}/20 · SMT/SL ${signal.scoreBreakdown.smtAndRisk}/15`,
+        ]
+      : []),
     `📝 Lý do vào lệnh:`,
     ...rationale.map((r) => `• [${r.tag}] ${r.text}`),
   ];
@@ -167,6 +178,7 @@ export function formatDiscordEmbed(signal, { isTest = false, hasImage = false } 
   const color = isBlocked ? 0xd97706 : signal.direction === 'Buy' ? 0x059669 : 0xe11d48;
   const titlePrefix = isTest ? '🧪 [TEST] ' : '';
   const dirLabel = signal.direction === 'Buy' ? '🟢 BUY' : '🔴 SELL';
+  const assetDisplay = formatAssetDisplayName(signal.asset);
   const dateTimeVn = formatSignalDateTimeVn(signal);
   const rationaleText = buildSignalRationale(signal)
     .slice(0, 3)
@@ -174,18 +186,41 @@ export function formatDiscordEmbed(signal, { isTest = false, hasImage = false } 
     .join('\n')
     .slice(0, 1000);
 
+  const gradeValue = [
+    `**${signal.grade}**${signal.qualityScore != null ? ` · **${signal.qualityScore}/100**` : ''}`,
+    signal.probabilityLabel ? signal.probabilityLabel : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const sessionFieldVal = [
+    `${dateTimeVn}${signal.sessionLabel ? ` · ${signal.sessionLabel}` : ''}`,
+    signal.killzoneLabel ? `Killzone: **${signal.killzoneLabel}**` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   const fields = [
     { name: 'Mẫu hình & Khung', value: `${signal.pattern} (${signal.timeframe})`, inline: true },
-    { name: 'Xếp hạng', value: `**${signal.grade}**`, inline: true },
+    { name: 'Xếp hạng & Xác suất', value: gradeValue, inline: true },
     {
-      name: 'Phiên / Giờ VN',
-      value: `${dateTimeVn}${signal.sessionLabel ? ` · ${signal.sessionLabel}` : ''}`,
+      name: 'Phiên / Killzone VN',
+      value: sessionFieldVal,
       inline: true,
     },
     { name: 'Entry', value: `\`${signal.entryPrice}\``, inline: true },
     { name: 'SL (Bóp SL)', value: `\`${signal.slPrice}\` (\`${signal.tightSlPrice}\`) · ${signal.slPoints} pts`, inline: true },
     { name: 'TP Mục Tiêu', value: `1.5R: \`${signal.tp15R}\`\n2.0R: \`${signal.tp2R}\``, inline: true },
     { name: 'Hợp lưu xác nhận', value: (signal.confluences || []).join(' · ') || 'Chuẩn ICT', inline: false },
+    ...(signal.scoreBreakdown
+      ? [
+          {
+            name: '📊 Điểm 5 Trụ Cột A+ (Thang 100)',
+            value: `Thanh khoản: \`${signal.scoreBreakdown.liquidity}/25\` · Killzone: \`${signal.scoreBreakdown.killzone}/20\` · Lực nến: \`${signal.scoreBreakdown.execution}/20\` · HTF/OP: \`${signal.scoreBreakdown.htfContext}/20\` · SMT/SL: \`${signal.scoreBreakdown.smtAndRisk}/15\``,
+            inline: false,
+          },
+        ]
+      : []),
     { name: '📝 Lý do vào lệnh (Dual-TF)', value: rationaleText, inline: false },
   ];
 
@@ -198,7 +233,7 @@ export function formatDiscordEmbed(signal, { isTest = false, hasImage = false } 
   }
 
   const embed = {
-    title: `${titlePrefix}${dirLabel} ${signal.asset} [${signal.timeframe}] · ${dateTimeVn} — ${signal.model}`,
+    title: `${titlePrefix}${dirLabel} ${assetDisplay} [${signal.timeframe}] · ${dateTimeVn} — ${signal.model}`,
     color,
     fields,
     footer: {
@@ -715,8 +750,16 @@ export async function dispatchExternalAlerts(
       })
     );
   }
+  const assetKey = String(signal?.asset || '').toUpperCase();
+  const focusAssets =
+    Array.isArray(alerts.focusAssets) && alerts.focusAssets.length > 0
+      ? alerts.focusAssets.map((a) => String(a).toUpperCase())
+      : ['XAUUSD', 'US100'];
+  const minQualityScore = Number.isFinite(Number(alerts.minQualityScore))
+    ? Number(alerts.minQualityScore)
+    : 80;
+
   if (alerts.discord?.enabled && alerts.discord.webhookUrl) {
-    const assetKey = String(signal?.asset || '').toUpperCase();
     const threadId = String(alerts.discord?.threadIds?.[assetKey] || '').trim();
     tasks.push(
       sendDiscordAlert({
@@ -733,11 +776,15 @@ export async function dispatchExternalAlerts(
   const isCleanAPlus =
     String(signal?.grade || '').toUpperCase() === 'A+' &&
     (!Array.isArray(signal?.warnings) || signal.warnings.length === 0);
+  const meetsAPlusFocusAndScore =
+    focusAssets.includes(assetKey) &&
+    (isTest || signal?.qualityScore == null || Number(signal.qualityScore) >= minQualityScore);
 
   if (
     alerts.discord?.aPlusWebhookUrl &&
     alerts.discord?.autoAPlus !== false &&
-    isCleanAPlus
+    isCleanAPlus &&
+    meetsAPlusFocusAndScore
   ) {
     const hasImage = Buffer.isBuffer(imageBuffer) && imageBuffer.length > 0;
     const aPlusPayload = formatDiscordEmbed(signal, { isTest, hasImage });

@@ -4,12 +4,13 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { formatAssetDisplayName } from './ict-engine.js';
 
 const execFileAsync = promisify(execFile);
 
 export const CHART_WIDTH = 1400;
 export const CHART_HEIGHT = 820;
-export const CHART_VERSION = 'v2';
+export const CHART_VERSION = 'v3';
 const VN_OFFSET_SEC = 7 * 3600;
 
 let renderQueue = Promise.resolve();
@@ -257,7 +258,10 @@ export function buildSignalRationale(signal, { htfTf = 'H1', htfCandles = [], le
   const headerUnixSec = Number.isFinite(Number(sig.time)) ? Number(sig.time) : Math.floor(Date.now() / 1000);
   const dtVn = fmtDateTimeVn(headerUnixSec);
   const triggerParts = [`Đóng nến ${entryTf} lúc ${dtVn} VN xác nhận mẫu hình ${sig.pattern || sig.model || 'ICT Setup'}`];
-  const secondaryConf = confluences.filter((c) => !c.includes(sig.pattern || '___'));
+  if (sig.killzoneLabel) {
+    triggerParts.push(`Killzone: ${sig.killzoneLabel}`);
+  }
+  const secondaryConf = confluences.filter((c) => !c.includes(sig.pattern || '___') && c !== sig.killzoneLabel);
   if (secondaryConf.length > 0) {
     triggerParts.push(`Hợp lưu: ${secondaryConf.join(', ')}`);
   } else if (sig.smtState === 'bullish' || sig.smtState === 'bearish') {
@@ -268,17 +272,20 @@ export function buildSignalRationale(signal, { htfTf = 'H1', htfCandles = [], le
 
   // 3) Execution & R:R Plan
   const dirLabel = isBuy ? 'MUA (BUY)' : 'BÁN (SELL)';
-  const planParts = [`Vào ${dirLabel} ${asset} tại ${entryStr}`, `SL ${slStr} (${slPts})`];
+  const assetDisplay = formatAssetDisplayName(asset);
+  const planParts = [`Vào ${dirLabel} ${assetDisplay} tại ${entryStr}`, `SL ${slStr} (${slPts} · chuẩn ATR)`];
   if (tightSlStr && tightSlStr !== slStr) {
     planParts.push(`Bóp SL ${tightSlStr}`);
   }
   planParts.push(`TP 1.5R ${tp15Str || '--'} / TP 2.0R ${tp2Str}`);
 
   // 4) Discipline / Filter check
+  const scorePart = sig.qualityScore != null ? ` · ${Math.round(sig.qualityScore)}/100đ` : '';
+  const probPart = sig.probabilityLabel ? ` (${sig.probabilityLabel})` : '';
   const guardTag = isBlocked ? 'CẢNH BÁO' : 'XÁC NHẬN';
   const guardText = isBlocked
     ? `BỘ LỌC CHẶN TỰ ĐỘNG: ${warnings.join(' · ')} (chỉ quan sát, không vào lệnh mù quáng)`
-    : `Hạng ${sig.grade || 'A'} · An toàn bộ lọc 20:30 NY Open & không vướng chuỗi FVG ngược chiều · Tuân thủ Checklist 6 Bước${usingFallback ? ' (Biểu đồ test)' : ''}`;
+    : `Hạng ${sig.grade || 'A'}${scorePart}${probPart} · An toàn bộ lọc 20:30, lực nến Fibo 0.25 & chuỗi FVG${usingFallback ? ' (Biểu đồ test)' : ''}`;
 
   return [
     {
@@ -1043,10 +1050,21 @@ export function buildSignalChartHtml({
     })
     .join('\n');
 
-  const gradeText = isBlocked ? 'BỊ LỌC' : `Hạng ${sig.grade || 'A'}`;
-  const gradeBg = isBlocked ? '#fffbeb' : '#eff6ff';
-  const gradeBorder = isBlocked ? '#fde68a' : '#bfdbfe';
-  const gradeFg = isBlocked ? '#b45309' : '#1d4ed8';
+  const assetDisplay = formatAssetDisplayName(asset);
+  const isAPlus = !isBlocked && String(sig.grade || '').toUpperCase() === 'A+';
+  const scoreSuffix = sig.qualityScore != null ? ` · ${Math.round(sig.qualityScore)}/100` : '';
+  const gradeText = isBlocked
+    ? 'BỊ LỌC'
+    : `${isAPlus ? '⭐ ' : ''}Hạng ${sig.grade || 'A'}${scoreSuffix}`;
+  const gradeBg = isBlocked ? '#fffbeb' : isAPlus ? '#ecfdf5' : '#eff6ff';
+  const gradeBorder = isBlocked ? '#fde68a' : isAPlus ? '#6ee7b7' : '#bfdbfe';
+  const gradeFg = isBlocked ? '#b45309' : isAPlus ? '#047857' : '#1d4ed8';
+
+  const titleText = `${assetDisplay} · ${resolvedHtfTf} → ${tf}`;
+  const titleEstW = Math.max(190, Math.round(titleText.length * 10.6));
+  const gradeX = Math.max(326, 106 + titleEstW + 16);
+  const gradeW = Math.max(92, Math.round(gradeText.length * 7.8 + 20));
+  const testX = gradeX + gradeW + 10;
 
   const dirBg = isBuy ? '#ecfdf5' : '#fff1f2';
   const dirBorder = isBuy ? '#a7f3d0' : '#fecdd3';
@@ -1060,7 +1078,7 @@ export function buildSignalChartHtml({
   const headerUnixSec = Number.isFinite(sigTime) ? sigTime : entryBar.time;
   const chartDateTime = fmtDateTimeVn(headerUnixSec);
   const sessionInfo = clampText(
-    [`Nến ${chartDateTime}`, sig.sessionLabel || ''].filter(Boolean).join(' · '),
+    [`Nến ${chartDateTime}`, sig.killzoneLabel || sig.sessionLabel || ''].filter(Boolean).join(' · '),
     60
   );
 
@@ -1089,15 +1107,15 @@ export function buildSignalChartHtml({
     <rect x="24" y="22" width="72" height="26" rx="6" fill="${dirBg}" stroke="${dirBorder}" stroke-width="1"/>
     <text x="60" y="39" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="${dirFg}">${isBuy ? '▲ BUY' : '▼ SELL'}</text>
 
-    <text x="106" y="41" font-family="Inter, Segoe UI, sans-serif" font-size="18" font-weight="700" fill="#0f172a">${escapeHtml(asset)} · ${escapeHtml(resolvedHtfTf)} → ${escapeHtml(tf)}</text>
+    <text x="106" y="41" font-family="Inter, Segoe UI, sans-serif" font-size="18" font-weight="700" fill="#0f172a">${escapeHtml(titleText)}</text>
 
-    <rect x="326" y="22" width="86" height="26" rx="6" fill="${gradeBg}" stroke="${gradeBorder}" stroke-width="1"/>
-    <text x="369" y="39" text-anchor="middle" font-family="JetBrains Mono, Consolas, monospace" font-size="12" font-weight="700" fill="${gradeFg}">${escapeHtml(gradeText)}</text>
+    <rect x="${gradeX}" y="22" width="${gradeW}" height="26" rx="6" fill="${gradeBg}" stroke="${gradeBorder}" stroke-width="1"/>
+    <text x="${(gradeX + gradeW / 2).toFixed(1)}" y="39" text-anchor="middle" font-family="JetBrains Mono, Consolas, monospace" font-size="12" font-weight="700" fill="${gradeFg}">${escapeHtml(gradeText)}</text>
 
     ${
       showTestBadge
-        ? `<rect x="422" y="22" width="58" height="26" rx="6" fill="#fffbeb" stroke="#fcd34d" stroke-width="1"/>
-           <text x="451" y="39" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="700" fill="#b45309">TEST</text>`
+        ? `<rect x="${testX}" y="22" width="58" height="26" rx="6" fill="#fffbeb" stroke="#fcd34d" stroke-width="1"/>
+           <text x="${testX + 29}" y="39" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="700" fill="#b45309">TEST</text>`
         : ''
     }
 

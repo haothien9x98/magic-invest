@@ -240,13 +240,25 @@ export function createDiscordAutomations({
     }
 
     const allSignals = marketHub.getSignals() || [];
+    const focusAssets =
+      Array.isArray(rawCfg?.alerts?.focusAssets) && rawCfg.alerts.focusAssets.length > 0
+        ? rawCfg.alerts.focusAssets.map((a) => String(a).toUpperCase())
+        : ['XAUUSD', 'US100'];
+    const minQualityScore = Number.isFinite(Number(rawCfg?.alerts?.minQualityScore))
+      ? Number(rawCfg.alerts.minQualityScore)
+      : 80;
+    const isCleanAPlusSig = (s) =>
+      String(s?.grade || '').toUpperCase() === 'A+' &&
+      (!Array.isArray(s?.warnings) || s.warnings.length === 0);
+
     const targetSig = signalId
       ? allSignals.find((s) => s.id === signalId)
       : allSignals.find(
           (s) =>
-            String(s?.grade || '').toUpperCase() === 'A+' &&
-            (!Array.isArray(s?.warnings) || s.warnings.length === 0)
-        );
+            isCleanAPlusSig(s) &&
+            focusAssets.includes(String(s?.asset || '').toUpperCase()) &&
+            (s.qualityScore == null || Number(s.qualityScore) >= minQualityScore)
+        ) || allSignals.find(isCleanAPlusSig);
 
     if (!targetSig) {
       return {
@@ -484,7 +496,7 @@ export function createDiscordAutomations({
         dailyNews: 'Thứ 2 – Thứ 6 lúc 07:00 VN -> #tin-tuc',
         weeklyNews: 'Chủ Nhật 19:00 VN / Thứ 2 07:00 VN -> #tin-tuc',
         weeklySummary: 'Thứ 7 08:00 VN -> #tong-hop-tuan',
-        aPlusSignals: 'Tự động lọc kèo Hạng A+ sạch -> #tin-hieu-a-plus',
+        aPlusSignals: 'Tự động lọc kèo A+ xác suất cao (XAUUSD & NAS100) -> #tin-hieu-a-plus',
         journalSync: 'Tự động gửi khi lưu/sửa Nhật Ký Web -> #nhat-ky-lenh',
         sessionAlerts: 'Killzone Á/Âu/Mỹ, 20:30, 00:00 & Tín hiệu Bị Chặn -> #canh-bao-phien',
       },

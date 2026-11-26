@@ -114,9 +114,14 @@ function getMarketConfigRaw() {
     alerts: {
       webSound: true,
       webBrowserNotification: false,
-      minGrade: 'B',
+      minGrade: 'A+',
+      focusAssets: ['XAUUSD', 'US100'],
+      minQualityScore: 80,
+      requireKillzone: true,
       enable2030Filter: true,
       enableFvgChainFilter: true,
+      enableSlVolatilityFilter: true,
+      enableCandleForceFilter: true,
       telegram: { enabled: false, hasBotToken: false, botTokenMasked: '', chatId: '' },
       discord: {
         enabled: false,
@@ -456,20 +461,23 @@ export const staticBackend = {
     const dstMode = getProgressRaw().settings?.dstMode || 'summer';
     const cfg = getMarketConfigRaw();
     const nowSec = Math.floor(Date.now() / 1000);
+    const simDir = payload?.direction === 'Sell' ? 'Sell' : 'Buy';
     const simBars = buildSimulatedSession({
       asset: cleanAsset,
       nowSec,
-      barsCount: 240,
+      barsCount: 480,
       seedShift: Math.floor(Math.random() * 500) + 1,
       forceSignal: true,
+      direction: simDir,
     });
     const peerAsset = cleanAsset === 'US100' ? 'SP500' : 'US100';
     const peerBars = buildSimulatedSession({
       asset: peerAsset,
       nowSec,
-      barsCount: 240,
+      barsCount: 480,
       seedShift: 1,
       forceSignal: false,
+      direction: simDir,
     });
     const analysis = analyzeMarket({
       asset: cleanAsset,
@@ -477,14 +485,17 @@ export const staticBackend = {
       peerM1Bars: peerBars,
       timeframe: 'M4',
       dstMode,
-      alertConfig: cfg.alerts,
+      alertConfig: {
+        ...cfg.alerts,
+        ignoreKillzoneForDemo: true,
+      },
     });
     const baseSig = analysis.signals[0] || {
       asset: cleanAsset,
       timeframe: 'M4',
       model: 'CR / Magic Model',
-      pattern: payload?.direction === 'Sell' ? 'Engulfing Sell M4' : 'Cemented Low M4',
-      direction: payload?.direction || 'Buy',
+      pattern: simDir === 'Sell' ? 'Cemented High M4' : 'Cemented Low M4',
+      direction: simDir,
       time: Math.floor(nowSec / 60) * 60,
       timeLabel: 'Simulator',
       entryPrice: simBars[simBars.length - 1].close,
@@ -495,7 +506,21 @@ export const staticBackend = {
       tp2R: roundPrice(simBars[simBars.length - 1].close + 36),
       defaultRr: 1.5,
       grade: 'A+',
-      confluences: ['Sweep Keylevel H1', 'Engulfing M4', 'SMT Phân Kỳ Tăng'],
+      qualityScore: 92,
+      probabilityEstimate: 78,
+      probabilityLabel: 'Rất cao (~75–80%)',
+      killzoneLabel: 'Demo Prime Killzone (TEST)',
+      inKillzone: true,
+      isFocusAsset: ['XAUUSD', 'US100'].includes(cleanAsset),
+      assetLabel: cleanAsset === 'US100' ? 'NAS100 (US100)' : cleanAsset,
+      scoreBreakdown: {
+        liquidity: 25,
+        killzone: 20,
+        execution: 20,
+        htfContext: 12,
+        smtAndRisk: 15,
+      },
+      confluences: ['Sweep Keylevel Phiên / H1', 'Cemented Low M4', 'Lực Nến Fibo 0.25', 'SMT Phân Kỳ Tăng'],
       warnings: [],
       sessionLabel: 'ICT Simulator Demo',
     };

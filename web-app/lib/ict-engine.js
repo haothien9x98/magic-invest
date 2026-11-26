@@ -10,7 +10,22 @@
  */
 
 export const SUPPORTED_ASSETS = ['US100', 'SP500', 'XAUUSD'];
+export const DEFAULT_FOCUS_ASSETS = ['XAUUSD', 'US100'];
 export const SUPPORTED_TIMEFRAMES = ['M1', 'M4', 'M5', 'M15', 'H1', '7H'];
+
+export const ASSET_SL_BOUNDS = {
+  XAUUSD: { minPts: 1.5, idealMaxPts: 14.0, hardMaxPts: 24.0 },
+  US100: { minPts: 10.0, idealMaxPts: 85.0, hardMaxPts: 140.0 },
+  SP500: { minPts: 2.5, idealMaxPts: 22.0, hardMaxPts: 38.0 },
+};
+
+export function formatAssetDisplayName(asset) {
+  const clean = String(asset || '').toUpperCase();
+  if (clean === 'US100') return 'NAS100 (US100)';
+  if (clean === 'XAUUSD') return 'XAUUSD';
+  if (clean === 'SP500') return 'SP500';
+  return clean || 'NAS100 (US100)';
+}
 
 const VN_OFFSET_SEC = 7 * 3600;
 const DAY_SEC = 86400;
@@ -159,7 +174,10 @@ export function computeSessionLevels(m1Bars, { asset = 'US100', dstMode = 'summe
       opHourLabel: asset === 'XAUUSD' ? (isWinter ? '19:00' : '18:00') : isWinter ? '20:00' : '19:00',
       asiaRange: null,
       londonRange: null,
+      preNyRange: null,
       nyRange: null,
+      prevH1Range: null,
+      sessionMid: null,
       activeCr: null,
       crFirst: null,
       crSecond: null,
@@ -181,12 +199,31 @@ export function computeSessionLevels(m1Bars, { asset = 'US100', dstMode = 'summe
   const asiaEnd = sessionAnchorDayUnix + 13 * 3600;
   const londonStart = sessionAnchorDayUnix + 13 * 3600 + winOffsetSec;
   const londonEnd = sessionAnchorDayUnix + 19 * 3600 + winOffsetSec;
+  const preNyStart = sessionAnchorDayUnix + 17 * 3600 + winOffsetSec;
+  const preNyEnd = sessionAnchorDayUnix + (20 * 3600 + 30 * 60) + winOffsetSec;
   const nyStart = sessionAnchorDayUnix + 19 * 3600 + winOffsetSec;
   const nyOpenTime = sessionAnchorDayUnix + (20 * 3600 + 30 * 60) + winOffsetSec;
 
   const asiaBars = clean.filter((b) => b.time >= asiaStart && b.time < asiaEnd);
   const londonBars = clean.filter((b) => b.time >= londonStart && b.time < londonEnd);
+  const preNyBars = clean.filter((b) => b.time >= preNyStart && b.time < preNyEnd);
   const nyBars = clean.filter((b) => b.time >= nyStart);
+
+  const dayBars = clean.filter((b) => b.time >= asiaStart);
+  const daySummary = summarizeRange(dayBars.length > 0 ? dayBars : clean);
+  const sessionMid = daySummary ? roundPrice((daySummary.high + daySummary.low) / 2) : null;
+
+  const h1Bars = aggregateCandles(clean, 'H1', { dstMode, asset });
+  const prevH1 = h1Bars.length > 1 ? h1Bars[h1Bars.length - 2] : null;
+  const prevH1Range = prevH1
+    ? {
+        high: prevH1.high,
+        low: prevH1.low,
+        startTime: prevH1.time,
+        endTime: prevH1.time + 3600,
+        barCount: 60,
+      }
+    : null;
 
   // Target CR H1 candles based on current session
   let crFirstHour = 19;
@@ -271,10 +308,14 @@ export function computeSessionLevels(m1Bars, { asset = 'US100', dstMode = 'summe
   return {
     dstMode,
     nyOpenLabel: isWinter ? '21:30' : '20:30',
+    nyOpenTime,
     opHourLabel: asset === 'XAUUSD' ? (isWinter ? '19:00' : '18:00') : isWinter ? '20:00' : '19:00',
     asiaRange: summarizeRange(asiaBars),
     londonRange: summarizeRange(londonBars),
+    preNyRange: summarizeRange(preNyBars),
     nyRange: summarizeRange(nyBars),
+    prevH1Range,
+    sessionMid,
     activeCr,
     crFirst,
     crSecond,
@@ -441,11 +482,328 @@ function buildSignalTargets({ asset, direction, entryPrice, clusterExtreme, conf
   };
 }
 
-function gradeSignal({ confluencesCount, smtMatched, isBlocked }) {
-  if (isBlocked) return 'BLOCKED';
-  if (confluencesCount >= 3 || (confluencesCount >= 2 && smtMatched)) return 'A+';
-  if (confluencesCount >= 2) return 'A';
-  return 'B';
+export function evaluateKillzone(unixSec, { asset = 'US100', dstMode = 'summer' } = {}) {
+  const cleanAsset = String(asset || 'US100').toUpperCase();
+  const vn = toVnParts(unixSec);
+  const totalMin = vn.totalMin;
+  const isWinter = dstMode === 'winter';
+  const wOff = isWinter ? 60 : 0;
+  const isFuturesDeadZone = totalMin < 6 * 60;
+
+  if (cleanAsset === 'XAUUSD') {
+    const nyStart = 18 * 60 + wOff;
+    const nyEnd = isWinter ? 24 * 60 - 1 : 23 * 60 + 30;
+    if (totalMin >= nyStart && totalMin <= nyEnd) {
+      return {
+        inKillzone: true,
+        tier: 'prime',
+        points: 20,
+        label: 'NY & 7H OP Gold Prime',
+        isFuturesDeadZone: false,
+      };
+    }
+    if (totalMin >= 6 * 60 && totalMin <= 10 * 60 + 30) {
+      return {
+        inKillzone: true,
+        tier: 'prime',
+        points: 18,
+        label: 'Asia Magic Model 07H',
+        isFuturesDeadZone: false,
+      };
+    }
+    const ldnStart = 13 * 60 + wOff;
+    const ldnEnd = 17 * 60 + wOff;
+    if (totalMin >= ldnStart && totalMin <= ldnEnd) {
+      return {
+        inKillzone: true,
+        tier: 'active',
+        points: 16,
+        label: 'London CR Gold',
+        isFuturesDeadZone: false,
+      };
+    }
+    return {
+      inKillzone: false,
+      tier: 'off',
+      points: 0,
+      label: 'Ngoài Killzone',
+      isFuturesDeadZone,
+    };
+  }
+
+  // US100 (NAS100) & SP500
+  const nyPrimeStart = 20 * 60 + 30 + wOff;
+  const nyPrimeEnd = isWinter ? 24 * 60 - 1 : 23 * 60 + 45;
+  if (totalMin >= nyPrimeStart && totalMin <= nyPrimeEnd) {
+    return {
+      inKillzone: true,
+      tier: 'prime',
+      points: 20,
+      label: 'NY Prime Killzone',
+      isFuturesDeadZone: false,
+    };
+  }
+  const preNyStart = 19 * 60 + wOff;
+  if (totalMin >= preNyStart && totalMin < nyPrimeStart) {
+    return {
+      inKillzone: true,
+      tier: 'active',
+      points: 15,
+      label: 'Pre-NY 7H OP / 19H CR',
+      isFuturesDeadZone: false,
+    };
+  }
+  const ldnStart = 13 * 60 + 30 + wOff;
+  const ldnEnd = 16 * 60 + 30 + wOff;
+  if (totalMin >= ldnStart && totalMin <= ldnEnd) {
+    return {
+      inKillzone: true,
+      tier: 'active',
+      points: 15,
+      label: 'London CR Indices',
+      isFuturesDeadZone: false,
+    };
+  }
+  if (totalMin >= 6 * 60 && totalMin <= 9 * 60 + 30) {
+    return {
+      inKillzone: true,
+      tier: 'active',
+      points: 12,
+      label: 'Asia 6H–7H CR',
+      isFuturesDeadZone: false,
+    };
+  }
+
+  return {
+    inKillzone: false,
+    tier: 'off',
+    points: 0,
+    label: 'Ngoài Killzone',
+    isFuturesDeadZone,
+  };
+}
+
+export function computeAtr(bars, period = 14, endIdx = null) {
+  if (!Array.isArray(bars) || bars.length === 0) return 0;
+  const last = endIdx === null ? bars.length - 1 : Math.min(bars.length - 1, Math.max(0, endIdx));
+  if (last === 0) {
+    return roundPrice(Math.max(0, Number(bars[0].high) - Number(bars[0].low)));
+  }
+  const start = Math.max(1, last - period + 1);
+  let sumTr = 0;
+  let count = 0;
+  for (let i = start; i <= last; i++) {
+    const cur = bars[i];
+    const prev = bars[i - 1];
+    const tr = Math.max(
+      cur.high - cur.low,
+      Math.abs(cur.high - prev.close),
+      Math.abs(cur.low - prev.close)
+    );
+    if (Number.isFinite(tr)) {
+      sumTr += tr;
+      count += 1;
+    }
+  }
+  return count > 0 ? roundPrice(sumTr / count) : 0;
+}
+
+export function evaluateCandleForce(bars, idx, direction, fvgs = []) {
+  const curr = bars?.[idx];
+  if (!curr) {
+    return {
+      closePos: 0.5,
+      oppWickRatio: 0.5,
+      bodyRatio: 0,
+      strongFibo025: false,
+      weakRejection: false,
+      extremeRejection: false,
+      vShapeDisplacement: false,
+    };
+  }
+  const range = Math.max(1e-6, curr.high - curr.low);
+  const body = Math.abs(curr.close - curr.open);
+  const bodyRatio = body / range;
+  const closePos =
+    direction === 'Buy' ? (curr.close - curr.low) / range : (curr.high - curr.close) / range;
+  const oppWickRatio = Math.max(0, 1 - closePos);
+
+  const strongFibo025 = closePos >= 0.75 && bodyRatio >= 0.45;
+  const weakRejection = oppWickRatio > 0.45;
+  const extremeRejection = oppWickRatio > 0.5;
+
+  const prevSlice = bars.slice(Math.max(0, idx - 6), idx);
+  const avgBody =
+    prevSlice.length > 0
+      ? prevSlice.reduce((sum, b) => sum + Math.abs(b.close - b.open), 0) / prevSlice.length
+      : body;
+
+  const expectedFvgType = direction === 'Buy' ? 'bull' : 'bear';
+  const expectedInvType = direction === 'Buy' ? 'bear' : 'bull';
+  const hasMatchingFvgOrIfvg =
+    Array.isArray(fvgs) &&
+    fvgs.some(
+      (g) =>
+        (g.type === expectedFvgType && g.createdIdx === idx) ||
+        (g.type === expectedInvType && g.inverted && g.invertedTime === curr.time)
+    );
+
+  const vShapeDisplacement = (avgBody > 0 && body >= avgBody * 1.15) || hasMatchingFvgOrIfvg;
+
+  return {
+    closePos: roundPrice(closePos, 3),
+    oppWickRatio: roundPrice(oppWickRatio, 3),
+    bodyRatio: roundPrice(bodyRatio, 3),
+    strongFibo025,
+    weakRejection,
+    extremeRejection,
+    vShapeDisplacement,
+  };
+}
+
+function checkH1FvgTouch(h1Fvgs, direction, barTime, clusterLow, clusterHigh, buf) {
+  if (!Array.isArray(h1Fvgs) || h1Fvgs.length === 0) return false;
+  const expectedType = direction === 'Buy' ? 'bull' : 'bear';
+  const zLow = clusterLow - buf;
+  const zHigh = clusterHigh + buf;
+  return h1Fvgs.some(
+    (g) =>
+      g &&
+      !g.inverted &&
+      g.type === expectedType &&
+      Number(g.time) < barTime &&
+      Number(g.bottom) <= zHigh &&
+      Number(g.top) >= zLow
+  );
+}
+
+function evaluateSignalQuality({
+  asset,
+  direction,
+  timeframe,
+  pattern,
+  sweptMajorKeylevel,
+  hasIfvg,
+  op7hAligned,
+  h1FvgMatched,
+  discountAligned,
+  smtMatched,
+  candleForce,
+  killzoneInfo,
+  slPoints,
+  atrPoints,
+  warnings,
+  alertConfig = {},
+}) {
+  const cleanAsset = String(asset || 'US100').toUpperCase();
+  const bounds = ASSET_SL_BOUNDS[cleanAsset] || ASSET_SL_BOUNDS.US100;
+  const focusAssets =
+    Array.isArray(alertConfig.focusAssets) && alertConfig.focusAssets.length > 0
+      ? alertConfig.focusAssets.map((a) => String(a).toUpperCase())
+      : DEFAULT_FOCUS_ASSETS;
+  const minQualityScore = Number.isFinite(Number(alertConfig.minQualityScore))
+    ? Number(alertConfig.minQualityScore)
+    : 80;
+  const requireKillzone = alertConfig.requireKillzone !== false;
+  const ignoreKillzoneForDemo = alertConfig.ignoreKillzoneForDemo === true;
+
+  // 1. Liquidity (max 25)
+  const isM5Op7hIfvg = timeframe === 'M5' && op7hAligned && hasIfvg;
+  const liquidityScore = sweptMajorKeylevel ? 25 : isM5Op7hIfvg ? 22 : 10;
+
+  // 2. Killzone (max 20)
+  const effectiveInKillzone = ignoreKillzoneForDemo ? true : killzoneInfo.inKillzone;
+  const effectiveKillzoneLabel = ignoreKillzoneForDemo
+    ? 'Demo Prime Killzone (TEST)'
+    : killzoneInfo.label;
+  const killzoneScore = ignoreKillzoneForDemo ? 20 : killzoneInfo.points;
+
+  // 3. Execution & Candle Force (max 20)
+  let executionScore =
+    /Cemented|CSD \+ iFVG/i.test(pattern) ? 10 : 7;
+  if (candleForce.strongFibo025) executionScore += 6;
+  if (candleForce.vShapeDisplacement) executionScore += 4;
+  if (candleForce.weakRejection) executionScore = Math.max(0, executionScore - 10);
+  executionScore = Math.min(20, executionScore);
+
+  // 4. HTF Context (max 20)
+  let htfContextScore = 0;
+  if (op7hAligned) htfContextScore += 8;
+  if (h1FvgMatched) htfContextScore += 8;
+  if (discountAligned) htfContextScore += 4;
+  htfContextScore = Math.min(20, htfContextScore);
+
+  // 5. SMT & SL/ATR (max 15)
+  let smtPart = 0;
+  if (cleanAsset === 'US100' || cleanAsset === 'SP500') {
+    if (smtMatched) smtPart = 10;
+  } else if (cleanAsset === 'XAUUSD') {
+    const hasGoldConfluence =
+      sweptMajorKeylevel && (h1FvgMatched || hasIfvg || op7hAligned || candleForce.strongFibo025);
+    if (hasGoldConfluence) smtPart = 10;
+  }
+  const slInIdealBounds =
+    slPoints >= bounds.minPts &&
+    slPoints <= bounds.idealMaxPts &&
+    (atrPoints <= 0 || slPoints <= Math.max(bounds.idealMaxPts * 0.85, atrPoints * 3.5));
+  const riskPart = slInIdealBounds ? 5 : 0;
+  const smtAndRiskScore = Math.min(15, smtPart + riskPart);
+
+  const rawTotal =
+    liquidityScore + killzoneScore + executionScore + htfContextScore + smtAndRiskScore;
+  const qualityScore = Math.max(0, Math.min(100, Math.round(rawTotal)));
+
+  const isBlocked = Array.isArray(warnings) && warnings.length > 0;
+  const hasMajorLiquiditySweep = Boolean(sweptMajorKeylevel || isM5Op7hIfvg);
+  const slHealthy = slPoints <= bounds.idealMaxPts * 1.25;
+
+  let grade = 'B';
+  if (isBlocked) {
+    grade = 'BLOCKED';
+  } else if (
+    qualityScore >= minQualityScore &&
+    hasMajorLiquiditySweep &&
+    (effectiveInKillzone || !requireKillzone) &&
+    slHealthy
+  ) {
+    grade = 'A+';
+  } else if (qualityScore >= 62) {
+    grade = 'A';
+  }
+
+  let probabilityEstimate = 48;
+  let probabilityLabel = 'Trung bình (<55%)';
+  if (grade === 'BLOCKED') {
+    probabilityEstimate = null;
+    probabilityLabel = 'Bị lọc kỷ luật';
+  } else if (grade === 'A+' && qualityScore >= 90) {
+    probabilityEstimate = 78;
+    probabilityLabel = 'Rất cao (~75–80%)';
+  } else if (grade === 'A+') {
+    probabilityEstimate = 72;
+    probabilityLabel = 'Cao A+ (~70–75%)';
+  } else if (grade === 'A') {
+    probabilityEstimate = 60;
+    probabilityLabel = 'Khá (~58–64%)';
+  }
+
+  return {
+    grade,
+    qualityScore,
+    probabilityEstimate,
+    probabilityLabel,
+    killzoneLabel: effectiveKillzoneLabel,
+    inKillzone: effectiveInKillzone,
+    isFocusAsset: focusAssets.includes(cleanAsset),
+    assetLabel: formatAssetDisplayName(cleanAsset),
+    scoreBreakdown: {
+      liquidity: liquidityScore,
+      killzone: killzoneScore,
+      execution: executionScore,
+      htfContext: htfContextScore,
+      smtAndRisk: smtAndRiskScore,
+    },
+  };
 }
 
 export function analyzeMarket({
@@ -460,11 +818,13 @@ export function analyzeMarket({
   const chartCandles = aggregateCandles(cleanM1, timeframe, { dstMode, asset });
   const m4Bars = aggregateCandles(cleanM1, 'M4', { dstMode, asset });
   const m5Bars = aggregateCandles(cleanM1, 'M5', { dstMode, asset });
+  const h1Bars = aggregateCandles(cleanM1, 'H1', { dstMode, asset });
 
   const levels = computeSessionLevels(cleanM1, { asset, dstMode });
   const chartFvgs = detectFVGs(chartCandles);
   const m4Fvgs = detectFVGs(m4Bars);
   const m5Fvgs = detectFVGs(m5Bars);
+  const h1Fvgs = detectFVGs(h1Bars);
 
   const smt =
     asset === 'US100' || asset === 'SP500'
@@ -473,6 +833,20 @@ export function analyzeMarket({
 
   const enable2030Filter = alertConfig.enable2030Filter !== false;
   const enableFvgChainFilter = alertConfig.enableFvgChainFilter !== false;
+  const enableCandleForceFilter = alertConfig.enableCandleForceFilter !== false;
+  const enableSlVolatilityFilter = alertConfig.enableSlVolatilityFilter !== false;
+  const requireKillzone = alertConfig.requireKillzone !== false;
+  const ignoreKillzoneForDemo = alertConfig.ignoreKillzoneForDemo === true;
+  const bounds = ASSET_SL_BOUNDS[asset] || ASSET_SL_BOUNDS.US100;
+  const buf = getAssetBufferPoints(asset);
+
+  const focusAssets =
+    Array.isArray(alertConfig.focusAssets) && alertConfig.focusAssets.length > 0
+      ? alertConfig.focusAssets.map((a) => String(a).toUpperCase())
+      : DEFAULT_FOCUS_ASSETS;
+  const minQualityScore = Number.isFinite(Number(alertConfig.minQualityScore))
+    ? Number(alertConfig.minQualityScore)
+    : 80;
 
   const detectedSignals = [];
   const rawMarkers = [];
@@ -482,14 +856,18 @@ export function analyzeMarket({
     levels.activeCr?.high,
     levels.asiaRange?.high,
     levels.londonRange?.high,
+    levels.preNyRange?.high,
     levels.prev7hHigh,
+    levels.prevH1Range?.high,
   ].filter((n) => Number.isFinite(n));
 
   const keyLows = [
     levels.activeCr?.low,
     levels.asiaRange?.low,
     levels.londonRange?.low,
+    levels.preNyRange?.low,
     levels.prev7hLow,
+    levels.prevH1Range?.low,
   ].filter((n) => Number.isFinite(n));
 
   // 1) Scan closed M4 bars for CR Model / Magic Model (Engulfing & Cemented High/Low)
@@ -505,6 +883,8 @@ export function analyzeMarket({
     const priorSwingHigh = Math.max(...lookWindow.map((b) => b.high));
     const clusterLow = Math.min(prev.low, curr.low);
     const clusterHigh = Math.max(prev.high, curr.high);
+    const m4Atr = computeAtr(m4Bars, 14, i - 1);
+    const kz = evaluateKillzone(curr.time, { asset, dstMode });
 
     const sweptSessionLow = keyLows.some((lvl) => clusterLow <= lvl && Math.max(prev.open, curr.close) > lvl);
     const sweptLocalLow = clusterLow < priorSwingLow && curr.close > priorSwingLow;
@@ -522,19 +902,11 @@ export function analyzeMarket({
       const pattern = isCementedBuy ? 'Cemented Low M4' : 'Engulfing Buy M4';
       const smtMatched = smt.state === 'bullish';
       const opposingChain = countOpposingFvgChain(m4Fvgs, 'Buy', i);
-      const warnings = [];
-      if (levels.ny19hEarlySweep.triggered && enable2030Filter) {
-        warnings.push(levels.ny19hEarlySweep.message);
-      }
-      if (opposingChain >= 2 && enableFvgChainFilter) {
-        warnings.push(`Chuỗi ${opposingChain} FVG giảm dựng đứng ngược hướng trước điểm quét`);
-      }
-
-      const confluences = [pattern];
-      if (sweptSessionLow) confluences.push('Sweep Keylevel Phiên / H1');
-      else confluences.push('Sweep Đáy Cục Bộ');
-      if (smtMatched) confluences.push('SMT Phân Kỳ Tăng');
-      if (levels.op7h && curr.low <= levels.op7h.price) confluences.push('Dưới Opening Price 7H');
+      const candleForce = evaluateCandleForce(m4Bars, i, 'Buy', m4Fvgs);
+      const op7hAligned = Boolean(levels.op7h && clusterLow <= levels.op7h.price);
+      const h1FvgMatched = checkH1FvgTouch(h1Fvgs, 'Buy', curr.time, clusterLow, clusterHigh, buf);
+      const discountAligned = Boolean(levels.sessionMid && curr.close <= levels.sessionMid);
+      const invBullM4 = m4Fvgs.some((g) => g.type === 'bear' && g.inverted && g.invertedTime === curr.time);
 
       const targets = buildSignalTargets({
         asset,
@@ -544,8 +916,63 @@ export function analyzeMarket({
         confirmCandleExtreme: curr.low,
       });
 
-      const isBlocked = warnings.length > 0;
-      const grade = gradeSignal({ confluencesCount: confluences.length, smtMatched, isBlocked });
+      const warnings = [];
+      const hasReplacementCr = Boolean(levels.crSecond && levels.crSecond.barCount >= 15);
+      const blocksEarly2030 =
+        levels.ny19hEarlySweep.triggered &&
+        enable2030Filter &&
+        ((Number.isFinite(levels.nyOpenTime) && curr.time < levels.nyOpenTime) || !hasReplacementCr);
+      if (blocksEarly2030) {
+        warnings.push(levels.ny19hEarlySweep.message);
+      }
+      if (opposingChain >= 2 && enableFvgChainFilter) {
+        warnings.push(`Chuỗi ${opposingChain} FVG giảm dựng đứng ngược hướng trước điểm quét`);
+      }
+      if (enableCandleForceFilter && candleForce.extremeRejection) {
+        warnings.push('Nến xác nhận rút râu ngược >50% (vi phạm lực nến Fibo 0.25)');
+      }
+      if (
+        enableSlVolatilityFilter &&
+        (targets.slPoints > bounds.hardMaxPts ||
+          (m4Atr > 0 && targets.slPoints > bounds.idealMaxPts && targets.slPoints > m4Atr * 4.0))
+      ) {
+        warnings.push(`SL quá rộng (${targets.slPoints} pts) so với biên độ chuẩn — bỏ qua để giữ R:R`);
+      }
+      if (asset === 'US100' && kz.isFuturesDeadZone && !ignoreKillzoneForDemo && requireKillzone) {
+        warnings.push('Sau mốc 00:00 VN cắt lệnh Quỹ Futures (ngoài phiên NAS100)');
+      }
+
+      const confluences = [pattern];
+      if (sweptSessionLow) confluences.push('Sweep Keylevel Phiên / H1');
+      else confluences.push('Sweep Đáy Cục Bộ');
+      if (smtMatched) confluences.push('SMT Phân Kỳ Tăng');
+      if (op7hAligned) confluences.push('Dưới Opening Price 7H');
+      if (h1FvgMatched) confluences.push('Hợp lưu H1 FVG');
+      if (candleForce.strongFibo025) confluences.push('Lực Nến Fibo 0.25');
+      if (kz.inKillzone || ignoreKillzoneForDemo) {
+        confluences.push(ignoreKillzoneForDemo ? 'Demo Prime Killzone (TEST)' : kz.label);
+      }
+
+      const evalRes = evaluateSignalQuality({
+        asset,
+        direction: 'Buy',
+        timeframe: 'M4',
+        pattern,
+        sweptMajorKeylevel: sweptSessionLow,
+        hasIfvg: invBullM4,
+        op7hAligned,
+        h1FvgMatched,
+        discountAligned,
+        smtMatched,
+        candleForce,
+        killzoneInfo: kz,
+        slPoints: targets.slPoints,
+        atrPoints: m4Atr,
+        warnings,
+        alertConfig,
+      });
+
+      const isBlocked = evalRes.grade === 'BLOCKED';
       const sig = {
         id: `sig_${asset}_M4_Buy_${curr.time}`,
         asset,
@@ -557,7 +984,15 @@ export function analyzeMarket({
         timeLabel: formatVnTime(curr.time),
         ...targets,
         defaultRr: 1.5,
-        grade,
+        grade: evalRes.grade,
+        qualityScore: evalRes.qualityScore,
+        probabilityEstimate: evalRes.probabilityEstimate,
+        probabilityLabel: evalRes.probabilityLabel,
+        killzoneLabel: evalRes.killzoneLabel,
+        inKillzone: evalRes.inKillzone,
+        isFocusAsset: evalRes.isFocusAsset,
+        assetLabel: evalRes.assetLabel,
+        scoreBreakdown: evalRes.scoreBreakdown,
         confluences,
         warnings,
         smtState: smt.state,
@@ -569,7 +1004,7 @@ export function analyzeMarket({
         position: 'belowBar',
         color: isBlocked ? '#b45309' : '#059669',
         shape: 'arrowUp',
-        text: isBlocked ? `! ${pattern}` : `BUY ${pattern}`,
+        text: isBlocked ? `! ${pattern}` : `BUY ${evalRes.grade === 'A+' ? '⭐A+ ' : ''}${pattern}`,
       });
     }
 
@@ -577,19 +1012,11 @@ export function analyzeMarket({
       const pattern = isCementedSell ? 'Cemented High M4' : 'Engulfing Sell M4';
       const smtMatched = smt.state === 'bearish';
       const opposingChain = countOpposingFvgChain(m4Fvgs, 'Sell', i);
-      const warnings = [];
-      if (levels.ny19hEarlySweep.triggered && enable2030Filter) {
-        warnings.push(levels.ny19hEarlySweep.message);
-      }
-      if (opposingChain >= 2 && enableFvgChainFilter) {
-        warnings.push(`Chuỗi ${opposingChain} FVG tăng dựng đứng ngược hướng trước điểm quét`);
-      }
-
-      const confluences = [pattern];
-      if (sweptSessionHigh) confluences.push('Sweep Keylevel Phiên / H1');
-      else confluences.push('Sweep Đỉnh Cục Bộ');
-      if (smtMatched) confluences.push('SMT Phân Kỳ Giảm');
-      if (levels.op7h && curr.high >= levels.op7h.price) confluences.push('Trên Opening Price 7H');
+      const candleForce = evaluateCandleForce(m4Bars, i, 'Sell', m4Fvgs);
+      const op7hAligned = Boolean(levels.op7h && clusterHigh >= levels.op7h.price);
+      const h1FvgMatched = checkH1FvgTouch(h1Fvgs, 'Sell', curr.time, clusterLow, clusterHigh, buf);
+      const discountAligned = Boolean(levels.sessionMid && curr.close >= levels.sessionMid);
+      const invBearM4 = m4Fvgs.some((g) => g.type === 'bull' && g.inverted && g.invertedTime === curr.time);
 
       const targets = buildSignalTargets({
         asset,
@@ -599,8 +1026,63 @@ export function analyzeMarket({
         confirmCandleExtreme: curr.high,
       });
 
-      const isBlocked = warnings.length > 0;
-      const grade = gradeSignal({ confluencesCount: confluences.length, smtMatched, isBlocked });
+      const warnings = [];
+      const hasReplacementCr = Boolean(levels.crSecond && levels.crSecond.barCount >= 15);
+      const blocksEarly2030 =
+        levels.ny19hEarlySweep.triggered &&
+        enable2030Filter &&
+        ((Number.isFinite(levels.nyOpenTime) && curr.time < levels.nyOpenTime) || !hasReplacementCr);
+      if (blocksEarly2030) {
+        warnings.push(levels.ny19hEarlySweep.message);
+      }
+      if (opposingChain >= 2 && enableFvgChainFilter) {
+        warnings.push(`Chuỗi ${opposingChain} FVG tăng dựng đứng ngược hướng trước điểm quét`);
+      }
+      if (enableCandleForceFilter && candleForce.extremeRejection) {
+        warnings.push('Nến xác nhận rút râu ngược >50% (vi phạm lực nến Fibo 0.25)');
+      }
+      if (
+        enableSlVolatilityFilter &&
+        (targets.slPoints > bounds.hardMaxPts ||
+          (m4Atr > 0 && targets.slPoints > bounds.idealMaxPts && targets.slPoints > m4Atr * 4.0))
+      ) {
+        warnings.push(`SL quá rộng (${targets.slPoints} pts) so với biên độ chuẩn — bỏ qua để giữ R:R`);
+      }
+      if (asset === 'US100' && kz.isFuturesDeadZone && !ignoreKillzoneForDemo && requireKillzone) {
+        warnings.push('Sau mốc 00:00 VN cắt lệnh Quỹ Futures (ngoài phiên NAS100)');
+      }
+
+      const confluences = [pattern];
+      if (sweptSessionHigh) confluences.push('Sweep Keylevel Phiên / H1');
+      else confluences.push('Sweep Đỉnh Cục Bộ');
+      if (smtMatched) confluences.push('SMT Phân Kỳ Giảm');
+      if (op7hAligned) confluences.push('Trên Opening Price 7H');
+      if (h1FvgMatched) confluences.push('Hợp lưu H1 FVG');
+      if (candleForce.strongFibo025) confluences.push('Lực Nến Fibo 0.25');
+      if (kz.inKillzone || ignoreKillzoneForDemo) {
+        confluences.push(ignoreKillzoneForDemo ? 'Demo Prime Killzone (TEST)' : kz.label);
+      }
+
+      const evalRes = evaluateSignalQuality({
+        asset,
+        direction: 'Sell',
+        timeframe: 'M4',
+        pattern,
+        sweptMajorKeylevel: sweptSessionHigh,
+        hasIfvg: invBearM4,
+        op7hAligned,
+        h1FvgMatched,
+        discountAligned,
+        smtMatched,
+        candleForce,
+        killzoneInfo: kz,
+        slPoints: targets.slPoints,
+        atrPoints: m4Atr,
+        warnings,
+        alertConfig,
+      });
+
+      const isBlocked = evalRes.grade === 'BLOCKED';
       const sig = {
         id: `sig_${asset}_M4_Sell_${curr.time}`,
         asset,
@@ -612,7 +1094,15 @@ export function analyzeMarket({
         timeLabel: formatVnTime(curr.time),
         ...targets,
         defaultRr: 1.5,
-        grade,
+        grade: evalRes.grade,
+        qualityScore: evalRes.qualityScore,
+        probabilityEstimate: evalRes.probabilityEstimate,
+        probabilityLabel: evalRes.probabilityLabel,
+        killzoneLabel: evalRes.killzoneLabel,
+        inKillzone: evalRes.inKillzone,
+        isFocusAsset: evalRes.isFocusAsset,
+        assetLabel: evalRes.assetLabel,
+        scoreBreakdown: evalRes.scoreBreakdown,
         confluences,
         warnings,
         smtState: smt.state,
@@ -624,7 +1114,7 @@ export function analyzeMarket({
         position: 'aboveBar',
         color: isBlocked ? '#b45309' : '#e11d48',
         shape: 'arrowDown',
-        text: isBlocked ? `! ${pattern}` : `SELL ${pattern}`,
+        text: isBlocked ? `! ${pattern}` : `SELL ${evalRes.grade === 'A+' ? '⭐A+ ' : ''}${pattern}`,
       });
     }
   }
@@ -648,17 +1138,20 @@ export function analyzeMarket({
 
     const clusterLow = Math.min(...m5Bars.slice(Math.max(0, i - 4), i + 1).map((b) => b.low));
     const clusterHigh = Math.max(...m5Bars.slice(Math.max(0, i - 4), i + 1).map((b) => b.high));
+    const m5Atr = computeAtr(m5Bars, 14, i - 1);
+    const kz = evaluateKillzone(curr.time, { asset, dstMode });
 
-    if (bullCsd && (invBull || (levels.op7h && clusterLow <= levels.op7h.price))) {
+    const sweptSessionLowM5 = keyLows.some((lvl) => clusterLow <= lvl && curr.close > lvl);
+    const sweptSessionHighM5 = keyHighs.some((lvl) => clusterHigh >= lvl && curr.close < lvl);
+
+    if (bullCsd && (invBull || sweptSessionLowM5 || (levels.op7h && clusterLow <= levels.op7h.price))) {
+      const pattern = invBull ? 'CSD + iFVG M5' : '7H OP Sweep + CSD';
       const opposingChain = countOpposingFvgChain(m5Fvgs, 'Buy', i);
-      const warnings = [];
-      if (opposingChain >= 2 && enableFvgChainFilter) {
-        warnings.push(`Chuỗi ${opposingChain} FVG giảm M5 ngược chiều`);
-      }
-      const confluences = ['CSD Đảo Chiều M5'];
-      if (invBull) confluences.push('iFVG Tăng');
-      if (levels.op7h && clusterLow <= levels.op7h.price) confluences.push('Tạo Râu Dưới 7H OP');
-      if (smt.state === 'bullish') confluences.push('SMT Phân Kỳ Tăng');
+      const candleForce = evaluateCandleForce(m5Bars, i, 'Buy', m5Fvgs);
+      const op7hAligned = Boolean(levels.op7h && clusterLow <= levels.op7h.price);
+      const h1FvgMatched = checkH1FvgTouch(h1Fvgs, 'Buy', curr.time, clusterLow, clusterHigh, buf);
+      const discountAligned = Boolean(levels.sessionMid && curr.close <= levels.sessionMid);
+      const smtMatched = smt.state === 'bullish';
 
       const targets = buildSignalTargets({
         asset,
@@ -668,23 +1161,74 @@ export function analyzeMarket({
         confirmCandleExtreme: curr.low,
       });
 
-      const grade = gradeSignal({
-        confluencesCount: confluences.length,
-        smtMatched: smt.state === 'bullish',
-        isBlocked: warnings.length > 0,
+      const warnings = [];
+      if (opposingChain >= 2 && enableFvgChainFilter) {
+        warnings.push(`Chuỗi ${opposingChain} FVG giảm M5 ngược chiều`);
+      }
+      if (enableCandleForceFilter && candleForce.extremeRejection) {
+        warnings.push('Nến xác nhận rút râu ngược >50% (vi phạm lực nến Fibo 0.25)');
+      }
+      if (
+        enableSlVolatilityFilter &&
+        (targets.slPoints > bounds.hardMaxPts ||
+          (m5Atr > 0 && targets.slPoints > bounds.idealMaxPts && targets.slPoints > m5Atr * 4.0))
+      ) {
+        warnings.push(`SL quá rộng (${targets.slPoints} pts) so với biên độ chuẩn — bỏ qua để giữ R:R`);
+      }
+      if (asset === 'US100' && kz.isFuturesDeadZone && !ignoreKillzoneForDemo && requireKillzone) {
+        warnings.push('Sau mốc 00:00 VN cắt lệnh Quỹ Futures (ngoài phiên NAS100)');
+      }
+
+      const confluences = ['CSD Đảo Chiều M5'];
+      if (sweptSessionLowM5) confluences.push('Sweep Keylevel Phiên / H1');
+      if (invBull) confluences.push('iFVG Tăng');
+      if (op7hAligned) confluences.push('Tạo Râu Dưới 7H OP');
+      if (h1FvgMatched) confluences.push('Hợp lưu H1 FVG');
+      if (smtMatched) confluences.push('SMT Phân Kỳ Tăng');
+      if (candleForce.strongFibo025) confluences.push('Lực Nến Fibo 0.25');
+      if (kz.inKillzone || ignoreKillzoneForDemo) {
+        confluences.push(ignoreKillzoneForDemo ? 'Demo Prime Killzone (TEST)' : kz.label);
+      }
+
+      const evalRes = evaluateSignalQuality({
+        asset,
+        direction: 'Buy',
+        timeframe: 'M5',
+        pattern,
+        sweptMajorKeylevel: sweptSessionLowM5,
+        hasIfvg: invBull,
+        op7hAligned,
+        h1FvgMatched,
+        discountAligned,
+        smtMatched,
+        candleForce,
+        killzoneInfo: kz,
+        slPoints: targets.slPoints,
+        atrPoints: m5Atr,
+        warnings,
+        alertConfig,
       });
+
       detectedSignals.push({
         id: `sig_${asset}_M5_Buy_${curr.time}`,
         asset,
         timeframe: 'M5',
         model: '7H CRT / CSD M5',
-        pattern: invBull ? 'CSD + iFVG M5' : '7H OP Sweep + CSD',
+        pattern,
         direction: 'Buy',
         time: curr.time,
         timeLabel: formatVnTime(curr.time),
         ...targets,
         defaultRr: 2.0,
-        grade,
+        grade: evalRes.grade,
+        qualityScore: evalRes.qualityScore,
+        probabilityEstimate: evalRes.probabilityEstimate,
+        probabilityLabel: evalRes.probabilityLabel,
+        killzoneLabel: evalRes.killzoneLabel,
+        inKillzone: evalRes.inKillzone,
+        isFocusAsset: evalRes.isFocusAsset,
+        assetLabel: evalRes.assetLabel,
+        scoreBreakdown: evalRes.scoreBreakdown,
         confluences,
         warnings,
         smtState: smt.state,
@@ -693,22 +1237,20 @@ export function analyzeMarket({
       rawMarkers.push({
         time: getBucketTime(curr.time, timeframe, { dstMode, asset }),
         position: 'belowBar',
-        color: '#1d4ed8',
+        color: evalRes.grade === 'BLOCKED' ? '#b45309' : '#1d4ed8',
         shape: 'circle',
         text: invBull ? 'CSD+iFVG' : 'CSD M5',
       });
     }
 
-    if (bearCsd && (invBear || (levels.op7h && clusterHigh >= levels.op7h.price))) {
+    if (bearCsd && (invBear || sweptSessionHighM5 || (levels.op7h && clusterHigh >= levels.op7h.price))) {
+      const pattern = invBear ? 'CSD + iFVG M5' : '7H OP Sweep + CSD';
       const opposingChain = countOpposingFvgChain(m5Fvgs, 'Sell', i);
-      const warnings = [];
-      if (opposingChain >= 2 && enableFvgChainFilter) {
-        warnings.push(`Chuỗi ${opposingChain} FVG tăng M5 ngược chiều`);
-      }
-      const confluences = ['CSD Đảo Chiều M5'];
-      if (invBear) confluences.push('iFVG Giảm');
-      if (levels.op7h && clusterHigh >= levels.op7h.price) confluences.push('Tạo Râu Trên 7H OP');
-      if (smt.state === 'bearish') confluences.push('SMT Phân Kỳ Giảm');
+      const candleForce = evaluateCandleForce(m5Bars, i, 'Sell', m5Fvgs);
+      const op7hAligned = Boolean(levels.op7h && clusterHigh >= levels.op7h.price);
+      const h1FvgMatched = checkH1FvgTouch(h1Fvgs, 'Sell', curr.time, clusterLow, clusterHigh, buf);
+      const discountAligned = Boolean(levels.sessionMid && curr.close >= levels.sessionMid);
+      const smtMatched = smt.state === 'bearish';
 
       const targets = buildSignalTargets({
         asset,
@@ -718,23 +1260,74 @@ export function analyzeMarket({
         confirmCandleExtreme: curr.high,
       });
 
-      const grade = gradeSignal({
-        confluencesCount: confluences.length,
-        smtMatched: smt.state === 'bearish',
-        isBlocked: warnings.length > 0,
+      const warnings = [];
+      if (opposingChain >= 2 && enableFvgChainFilter) {
+        warnings.push(`Chuỗi ${opposingChain} FVG tăng M5 ngược chiều`);
+      }
+      if (enableCandleForceFilter && candleForce.extremeRejection) {
+        warnings.push('Nến xác nhận rút râu ngược >50% (vi phạm lực nến Fibo 0.25)');
+      }
+      if (
+        enableSlVolatilityFilter &&
+        (targets.slPoints > bounds.hardMaxPts ||
+          (m5Atr > 0 && targets.slPoints > bounds.idealMaxPts && targets.slPoints > m5Atr * 4.0))
+      ) {
+        warnings.push(`SL quá rộng (${targets.slPoints} pts) so với biên độ chuẩn — bỏ qua để giữ R:R`);
+      }
+      if (asset === 'US100' && kz.isFuturesDeadZone && !ignoreKillzoneForDemo && requireKillzone) {
+        warnings.push('Sau mốc 00:00 VN cắt lệnh Quỹ Futures (ngoài phiên NAS100)');
+      }
+
+      const confluences = ['CSD Đảo Chiều M5'];
+      if (sweptSessionHighM5) confluences.push('Sweep Keylevel Phiên / H1');
+      if (invBear) confluences.push('iFVG Giảm');
+      if (op7hAligned) confluences.push('Tạo Râu Trên 7H OP');
+      if (h1FvgMatched) confluences.push('Hợp lưu H1 FVG');
+      if (smtMatched) confluences.push('SMT Phân Kỳ Giảm');
+      if (candleForce.strongFibo025) confluences.push('Lực Nến Fibo 0.25');
+      if (kz.inKillzone || ignoreKillzoneForDemo) {
+        confluences.push(ignoreKillzoneForDemo ? 'Demo Prime Killzone (TEST)' : kz.label);
+      }
+
+      const evalRes = evaluateSignalQuality({
+        asset,
+        direction: 'Sell',
+        timeframe: 'M5',
+        pattern,
+        sweptMajorKeylevel: sweptSessionHighM5,
+        hasIfvg: invBear,
+        op7hAligned,
+        h1FvgMatched,
+        discountAligned,
+        smtMatched,
+        candleForce,
+        killzoneInfo: kz,
+        slPoints: targets.slPoints,
+        atrPoints: m5Atr,
+        warnings,
+        alertConfig,
       });
+
       detectedSignals.push({
         id: `sig_${asset}_M5_Sell_${curr.time}`,
         asset,
         timeframe: 'M5',
         model: '7H CRT / CSD M5',
-        pattern: invBear ? 'CSD + iFVG M5' : '7H OP Sweep + CSD',
+        pattern,
         direction: 'Sell',
         time: curr.time,
         timeLabel: formatVnTime(curr.time),
         ...targets,
         defaultRr: 2.0,
-        grade,
+        grade: evalRes.grade,
+        qualityScore: evalRes.qualityScore,
+        probabilityEstimate: evalRes.probabilityEstimate,
+        probabilityLabel: evalRes.probabilityLabel,
+        killzoneLabel: evalRes.killzoneLabel,
+        inKillzone: evalRes.inKillzone,
+        isFocusAsset: evalRes.isFocusAsset,
+        assetLabel: evalRes.assetLabel,
+        scoreBreakdown: evalRes.scoreBreakdown,
         confluences,
         warnings,
         smtState: smt.state,
@@ -743,7 +1336,7 @@ export function analyzeMarket({
       rawMarkers.push({
         time: getBucketTime(curr.time, timeframe, { dstMode, asset }),
         position: 'aboveBar',
-        color: '#6d28d9',
+        color: evalRes.grade === 'BLOCKED' ? '#b45309' : '#6d28d9',
         shape: 'circle',
         text: invBear ? 'CSD+iFVG' : 'CSD M5',
       });
@@ -769,8 +1362,11 @@ export function analyzeMarket({
     countOpposingFvgChain(m4Fvgs, 'Sell', m4ClosedCount - 1)
   );
 
-  const vnNow = lastBar ? toVnParts(lastBar.time) : toVnParts(Math.floor(Date.now() / 1000));
+  const refSec = lastBar ? lastBar.time : Math.floor(Date.now() / 1000);
+  const vnNow = toVnParts(refSec);
   const nearFuturesCutoff = vnNow.hour === 23 && vnNow.minute >= 30;
+  const currentKillzone = evaluateKillzone(refSec, { asset, dstMode });
+  const atrPoints = computeAtr(m4Bars, 14, Math.max(0, m4ClosedCount - 1));
 
   return {
     asset,
@@ -788,6 +1384,13 @@ export function analyzeMarket({
       smtState: smt.state,
       smtMessage: smt.summary,
       nearFuturesCutoff,
+      killzoneLabel: currentKillzone.label,
+      inKillzone: currentKillzone.inKillzone,
+      killzoneTier: currentKillzone.tier,
+      atrPoints,
+      isFocusAsset: focusAssets.includes(String(asset || '').toUpperCase()),
+      focusAssets,
+      minQualityScore,
     },
     signals,
   };
@@ -810,54 +1413,116 @@ export function buildSimulatedSession({
   seedShift = 0,
   forceSignal = false,
   anchorPrice = null,
+  direction = 'Buy',
 } = {}) {
   const base = Number.isFinite(Number(anchorPrice)) && Number(anchorPrice) > 0
     ? Number(anchorPrice)
     : SIM_BASE_PRICES[asset] || 25140;
-  const stepUnit = asset === 'US100' ? 4.5 : asset === 'SP500' ? 1.15 : 0.75;
+  const stepUnit = asset === 'US100' ? 3.8 : asset === 'SP500' ? 1.0 : 0.55;
+  const isSell = direction === 'Sell';
+  const sign = isSell ? -1 : 1; // +1 means final surge goes UP (Buy), -1 means final drop goes DOWN (Sell)
   const currentMin = Math.floor(nowSec / 60) * 60;
   const startSec = currentMin - (barsCount - 1) * 60;
   const bars = [];
 
-  let price = base + (asset === 'US100' ? seedShift * 3 : asset === 'SP500' ? seedShift * 0.8 : seedShift * 0.5);
+  const anchor =
+    base + (asset === 'US100' ? seedShift * 3 : asset === 'SP500' ? seedShift * 0.8 : seedShift * 0.4);
 
-  for (let idx = 0; idx < barsCount; idx++) {
+  // Build bounded range-bound candles up to distFromEnd = 13
+  let price = anchor;
+  const preCount = Math.max(0, barsCount - 13);
+  for (let idx = 0; idx < preCount; idx++) {
     const t = startSec + idx * 60;
-    const phase = (idx + seedShift) * 0.19;
-    let delta = Math.sin(phase) * stepUnit * 1.4 + Math.cos(phase * 0.43) * stepUnit * 0.9;
-
-    // Last 12 minutes form a clean liquidity sweep below local low + strong M4 Engulfing / Cemented Low reversal
-    // Keep SP500 slightly milder during US100's final sweep so US100 vs SP500 shows authentic Bullish SMT divergence
     const distFromEnd = barsCount - 1 - idx;
-    if (asset === 'SP500' && !forceSignal && distFromEnd >= 58 && distFromEnd <= 66) {
-      delta = distFromEnd > 61 ? -stepUnit * 3.8 : stepUnit * 3.2;
-    } else if (distFromEnd >= 8 && distFromEnd <= 11) {
-      delta = -stepUnit * 2.2;
-    } else if (distFromEnd >= 5 && distFromEnd <= 7) {
-      delta = asset === 'SP500' && !forceSignal ? -stepUnit * 0.9 : -stepUnit * 3.4;
-    } else if (distFromEnd >= 1 && distFromEnd <= 4) {
-      delta = stepUnit * (forceSignal ? 4.6 : 4.2); // strong M4 Engulfing/Cemented expansion
-    } else if (distFromEnd === 0) {
-      delta = stepUnit * 0.9;
+    const phase = (idx + seedShift) * 0.24;
+    let target =
+      anchor +
+      Math.sin(phase) * stepUnit * 3.8 +
+      Math.cos(phase * 0.47) * stepUnit * 2.2;
+
+    if (asset === 'SP500' && !forceSignal && distFromEnd >= 74 && distFromEnd <= 86) {
+      // SP500 leaves a slightly deeper extreme in prevWin so recent US100 sweep produces clean SMT divergence
+      target = anchor - sign * stepUnit * 9.5;
     }
 
     const open = roundPrice(price);
-    const close = roundPrice(price + delta);
-    const wickUp = Math.abs(Math.sin(idx * 1.7 + 1)) * stepUnit * 1.2 + stepUnit * 0.35;
-    const wickDown =
-      distFromEnd >= 5 && distFromEnd <= 7 && (asset !== 'SP500' || forceSignal)
-        ? stepUnit * 3.4
-        : Math.abs(Math.cos(idx * 1.3 + 2)) * stepUnit * 1.1 + stepUnit * 0.35;
-    const high = roundPrice(Math.max(open, close) + wickUp);
-    const low = roundPrice(Math.min(open, close) - wickDown);
+    const close = roundPrice(target);
+    const wickUp = Math.abs(Math.sin(idx * 1.7 + 1)) * stepUnit * 0.9 + stepUnit * 0.25;
+    const wickDown = Math.abs(Math.cos(idx * 1.3 + 2)) * stepUnit * 0.9 + stepUnit * 0.25;
+    bars.push({
+      time: t,
+      open,
+      high: roundPrice(Math.max(open, close) + wickUp),
+      low: roundPrice(Math.min(open, close) - wickDown),
+      close,
+      volume: 120 + (idx % 9) * 35,
+    });
+    price = close;
+  }
+
+  // Reference recent 90-bar extreme (covers prevH1 & active session range) so our sweep clears it cleanly
+  const refWindow = bars.slice(-110);
+  const refHigh = refWindow.length ? Math.max(...refWindow.map((b) => b.high)) : anchor + stepUnit * 6;
+  const refLow = refWindow.length ? Math.min(...refWindow.map((b) => b.low)) : anchor - stepUnit * 6;
+
+  for (let idx = preCount; idx < barsCount; idx++) {
+    const t = startSec + idx * 60;
+    const distFromEnd = barsCount - 1 - idx;
+    const isPeerMuted = asset === 'SP500' && !forceSignal;
+
+    let open = roundPrice(price);
+    let close = open;
+    let wickUp = stepUnit * 0.35;
+    let wickDown = stepUnit * 0.35;
+
+    if (isPeerMuted) {
+      close = roundPrice(anchor + sign * (Math.sin(idx) * stepUnit * 1.2 + stepUnit * 1.5));
+    } else if (distFromEnd >= 9 && distFromEnd <= 12) {
+      // Approach keylevel smoothly without creating opposing FVG chain
+      const stepProgress = (13 - distFromEnd) / 4;
+      const goal = isSell
+        ? refHigh - stepUnit * 0.8 + stepUnit * 0.4 * stepProgress
+        : refLow + stepUnit * 0.8 - stepUnit * 0.4 * stepProgress;
+      close = roundPrice(open + (goal - open) * 0.65);
+    } else if (distFromEnd >= 6 && distFromEnd <= 8) {
+      // Clean liquidity sweep strictly beyond refHigh/refLow
+      const sweepLevel = isSell ? refHigh + stepUnit * 2.2 : refLow - stepUnit * 2.2;
+      if (distFromEnd === 7) {
+        close = roundPrice(isSell ? refHigh + stepUnit * 1.0 : refLow - stepUnit * 1.0);
+        if (isSell) wickUp = Math.max(stepUnit * 1.2, sweepLevel - Math.max(open, close));
+        else wickDown = Math.max(stepUnit * 1.2, Math.min(open, close) - sweepLevel);
+      } else if (distFromEnd === 8) {
+        close = roundPrice(isSell ? refHigh + stepUnit * 0.6 : refLow - stepUnit * 0.6);
+      } else {
+        close = roundPrice(isSell ? refHigh - stepUnit * 0.6 : refLow + stepUnit * 0.6);
+      }
+    } else if (distFromEnd >= 1 && distFromEnd <= 5) {
+      // Strong Cemented Low/High M4 displacement returning ~40-55% inside range (well inside opp side -> no counter SMT)
+      const stepFrac = (6 - distFromEnd) / 5;
+      const goal = isSell
+        ? refHigh - stepUnit * (1.2 + 4.8 * stepFrac)
+        : refLow + stepUnit * (1.2 + 4.8 * stepFrac);
+      close = roundPrice(goal);
+      if (isSell) {
+        wickUp = stepUnit * 0.18;
+        wickDown = stepUnit * 0.12;
+      } else {
+        wickUp = stepUnit * 0.12;
+        wickDown = stepUnit * 0.18;
+      }
+    } else {
+      close = roundPrice(open + sign * stepUnit * 0.45);
+      if (isSell) wickDown = stepUnit * 0.12;
+      else wickUp = stepUnit * 0.12;
+    }
 
     bars.push({
       time: t,
       open,
-      high,
-      low,
+      high: roundPrice(Math.max(open, close) + wickUp),
+      low: roundPrice(Math.min(open, close) - wickDown),
       close,
-      volume: 120 + (idx % 9) * 35,
+      volume: 140 + (idx % 9) * 35,
     });
     price = close;
   }

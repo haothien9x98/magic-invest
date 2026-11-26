@@ -161,6 +161,8 @@ export function createSignalTracker({ dataDir }) {
       tp2R,
       defaultRr: targetRr,
       grade: String(sig.grade || 'B'),
+      qualityScore: Number.isFinite(Number(sig.qualityScore)) ? Number(sig.qualityScore) : null,
+      killzoneLabel: String(sig.killzoneLabel || ''),
       sessionLabel: String(sig.sessionLabel || ''),
       provider: String(sig.provider || ''),
       createdAt: sig.createdAt || new Date().toISOString(),
@@ -497,18 +499,40 @@ export function formatWeeklySummaryPayload(summary, { nowMs = Date.now() } = {})
     },
   ];
 
+  const assetLabels = {
+    XAUUSD: 'XAUUSD',
+    US100: 'NAS100 (US100)',
+    SP500: 'SP500',
+  };
   const assetLines = [];
   for (const asset of ['XAUUSD', 'US100', 'SP500']) {
+    const label = assetLabels[asset] || asset;
     const b = s.byAsset?.[asset];
     if (!b || b.total === 0) {
-      assetLines.push(`• **${asset}:** Chưa có lệnh`);
+      assetLines.push(`• **${label}:** Chưa có lệnh`);
       continue;
     }
     const wr = b.winRate !== null ? `WR ${b.winRate}%` : 'Chưa chốt';
     assetLines.push(
-      `• **${asset}:** ${b.tpCount} TP / ${b.slCount} SL (${wr}) → **${fmtSignedR(b.netR)}**${
+      `• **${label}:** ${b.tpCount} TP / ${b.slCount} SL (${wr}) → **${fmtSignedR(b.netR)}**${
         b.openCount > 0 ? ` *(+${b.openCount} đang chạy)*` : ''
       }`
+    );
+  }
+
+  const focusAPlusClosed = (s.signals || []).filter(
+    (item) =>
+      (item.asset === 'XAUUSD' || item.asset === 'US100') &&
+      item.grade === 'A+' &&
+      (item.status === 'TP' || item.status === 'SL')
+  );
+  if (focusAPlusClosed.length > 0) {
+    const fpTp = focusAPlusClosed.filter((x) => x.status === 'TP').length;
+    const fpSl = focusAPlusClosed.filter((x) => x.status === 'SL').length;
+    const fpNet = round2(focusAPlusClosed.reduce((acc, x) => acc + Number(x.realizedR || 0), 0));
+    const fpWr = round1((fpTp / focusAPlusClosed.length) * 100);
+    assetLines.push(
+      `• ⭐ **A+ Trọng tâm (XAU + NAS100):** ${fpTp} TP / ${fpSl} SL (WR ${fpWr}%) → **${fmtSignedR(fpNet)}**`
     );
   }
   fields.push({

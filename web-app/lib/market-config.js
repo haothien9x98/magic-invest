@@ -26,6 +26,7 @@ export const DISCORD_WEBHOOK_RE =
 
 const VALID_PROVIDERS = new Set(['yahoo_live', 'mt5', 'oanda', 'simulator']);
 const VALID_GRADES = new Set(['A+', 'A', 'B']);
+const VALID_ASSETS = new Set(['XAUUSD', 'US100', 'SP500']);
 const SAFE_SYMBOL_RE = /^[A-Za-z0-9._#-]{1,32}$/;
 const DISCORD_SNOWFLAKE_RE = /^\d{17,22}$/;
 
@@ -70,9 +71,14 @@ function defaultMarketConfig() {
     alerts: {
       webSound: true,
       webBrowserNotification: true,
-      minGrade: 'B',
+      minGrade: 'A+',
+      focusAssets: ['XAUUSD', 'US100'],
+      minQualityScore: 80,
+      requireKillzone: true,
       enable2030Filter: true,
       enableFvgChainFilter: true,
+      enableSlVolatilityFilter: true,
+      enableCandleForceFilter: true,
       telegram: {
         enabled: false,
         botToken: '',
@@ -150,6 +156,16 @@ export function createMarketConfigStore({ dataDir }) {
         alerts: {
           ...defaults.alerts,
           ...(parsed.alerts || {}),
+          focusAssets:
+            Array.isArray(parsed.alerts?.focusAssets) && parsed.alerts.focusAssets.length > 0
+              ? parsed.alerts.focusAssets
+              : [...defaults.alerts.focusAssets],
+          minQualityScore: Number.isFinite(Number(parsed.alerts?.minQualityScore))
+            ? Number(parsed.alerts.minQualityScore)
+            : defaults.alerts.minQualityScore,
+          requireKillzone: parsed.alerts?.requireKillzone !== false,
+          enableSlVolatilityFilter: parsed.alerts?.enableSlVolatilityFilter !== false,
+          enableCandleForceFilter: parsed.alerts?.enableCandleForceFilter !== false,
           telegram: {
             ...defaults.alerts.telegram,
             ...(parsed.alerts?.telegram || {}),
@@ -196,8 +212,13 @@ export function createMarketConfigStore({ dataDir }) {
         webSound: raw.alerts.webSound,
         webBrowserNotification: raw.alerts.webBrowserNotification,
         minGrade: raw.alerts.minGrade,
+        focusAssets: [...(raw.alerts.focusAssets || ['XAUUSD', 'US100'])],
+        minQualityScore: Number(raw.alerts.minQualityScore ?? 80),
+        requireKillzone: raw.alerts.requireKillzone !== false,
         enable2030Filter: raw.alerts.enable2030Filter,
         enableFvgChainFilter: raw.alerts.enableFvgChainFilter,
+        enableSlVolatilityFilter: raw.alerts.enableSlVolatilityFilter !== false,
+        enableCandleForceFilter: raw.alerts.enableCandleForceFilter !== false,
         telegram: {
           enabled: raw.alerts.telegram.enabled,
           hasBotToken: Boolean(raw.alerts.telegram.botToken),
@@ -333,9 +354,37 @@ export function createMarketConfigStore({ dataDir }) {
       if (a.webBrowserNotification !== undefined) {
         next.alerts.webBrowserNotification = Boolean(a.webBrowserNotification);
       }
+      if (a.requireKillzone !== undefined) next.alerts.requireKillzone = Boolean(a.requireKillzone);
       if (a.enable2030Filter !== undefined) next.alerts.enable2030Filter = Boolean(a.enable2030Filter);
       if (a.enableFvgChainFilter !== undefined) {
         next.alerts.enableFvgChainFilter = Boolean(a.enableFvgChainFilter);
+      }
+      if (a.enableSlVolatilityFilter !== undefined) {
+        next.alerts.enableSlVolatilityFilter = Boolean(a.enableSlVolatilityFilter);
+      }
+      if (a.enableCandleForceFilter !== undefined) {
+        next.alerts.enableCandleForceFilter = Boolean(a.enableCandleForceFilter);
+      }
+      if (a.minQualityScore !== undefined) {
+        const sc = Math.round(Number(a.minQualityScore));
+        if (!Number.isFinite(sc) || sc < 50 || sc > 95) {
+          throw new ValidationError('alerts.minQualityScore must be an integer between 50 and 95');
+        }
+        next.alerts.minQualityScore = sc;
+      }
+      if (a.focusAssets !== undefined) {
+        if (!Array.isArray(a.focusAssets) || a.focusAssets.length === 0) {
+          throw new ValidationError('alerts.focusAssets must be a non-empty array');
+        }
+        const deduped = [];
+        for (const item of a.focusAssets) {
+          const clean = String(item || '').trim().toUpperCase();
+          if (!VALID_ASSETS.has(clean)) {
+            throw new ValidationError(`Invalid asset in alerts.focusAssets: ${clean}`);
+          }
+          if (!deduped.includes(clean)) deduped.push(clean);
+        }
+        next.alerts.focusAssets = deduped;
       }
       if (a.minGrade !== undefined) {
         const g = String(a.minGrade).trim().toUpperCase();

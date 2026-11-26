@@ -3044,13 +3044,63 @@ th.num {
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
+.sig-ticker-card.focus {
+  background: linear-gradient(180deg, var(--bg-surface) 0%, var(--bg-elevated) 100%);
+}
+
+.sig-ticker-focus-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--accent-emerald-border);
+  background: var(--accent-emerald-soft);
+  color: var(--accent-emerald);
+}
+
+.sig-ticker-peer-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+}
+
 .sig-signal-item.buy { border-left-color: var(--accent-emerald); }
 .sig-signal-item.sell { border-left-color: var(--accent-rose); }
 .sig-signal-item.blocked { border-left-color: var(--accent-amber); }
+.sig-signal-item.aplus {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.06) 0%, var(--bg-elevated) 60%);
+  border-color: var(--accent-emerald-border);
+}
 .sig-signal-item.selected {
   background: var(--bg-surface);
   border-color: var(--accent-cyan);
   box-shadow: var(--shadow-sm);
+}
+
+.sig-score-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sig-score-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
 }
 
 .sig-levels-grid {

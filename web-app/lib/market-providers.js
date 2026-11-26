@@ -239,7 +239,7 @@ export function createMarketHub({ configStore, getDstMode, dataDir, fontsDir = n
   }
 
   function getSignalChartUrl(id) {
-    return `/api/market/signals/${encodeURIComponent(id)}/chart.png?v=2`;
+    return `/api/market/signals/${encodeURIComponent(id)}/chart.png?v=3`;
   }
 
   function pruneChartFiles() {
@@ -357,6 +357,30 @@ export function createMarketHub({ configStore, getDstMode, dataDir, fontsDir = n
     const pendingExternalDispatches = [];
     const pendingBlockedAlerts = [];
     const nowSec = Math.floor(Date.now() / 1000);
+    const focusAssets =
+      Array.isArray(rawCfg.alerts?.focusAssets) && rawCfg.alerts.focusAssets.length > 0
+        ? rawCfg.alerts.focusAssets.map((a) => String(a).toUpperCase())
+        : ['XAUUSD', 'US100'];
+    const minGrade = rawCfg.alerts?.minGrade || 'A+';
+    const minQualityScore = Number.isFinite(Number(rawCfg.alerts?.minQualityScore))
+      ? Number(rawCfg.alerts.minQualityScore)
+      : 80;
+
+    function hasRecentSameDirectionDelivery(candSig) {
+      return signalHistory.some(
+        (prev) =>
+          prev &&
+          !prev.isTest &&
+          prev.id !== candSig.id &&
+          prev.asset === candSig.asset &&
+          prev.direction === candSig.direction &&
+          prev.timeframe === candSig.timeframe &&
+          Math.abs(Number(candSig.time) - Number(prev.time)) < 900 &&
+          Array.isArray(prev.delivery) &&
+          prev.delivery.some((d) => d && d.ok) &&
+          Number(candSig.qualityScore ?? 0) < Number(prev.qualityScore ?? 0) + 8
+      );
+    }
 
     for (const asset of SUPPORTED_ASSETS) {
       const peerAsset = asset === 'US100' ? 'SP500' : asset === 'SP500' ? 'US100' : null;
@@ -396,15 +420,24 @@ export function createMarketHub({ configStore, getDstMode, dataDir, fontsDir = n
           signalHistory.unshift(enriched);
           newlyEmitted.push(enriched);
 
+          const isFocus = focusAssets.includes(String(enriched.asset || '').toUpperCase());
+          const meetsScore =
+            minGrade !== 'A+' ||
+            enriched.qualityScore == null ||
+            Number(enriched.qualityScore) >= minQualityScore;
           const isLiveSignal = (wasPrimed || forceNotifyExternal) && feedAgeSec <= 900;
           if (
             isLiveSignal &&
+            isFocus &&
             enriched.grade !== 'BLOCKED' &&
-            meetsMinGrade(enriched.grade, rawCfg.alerts?.minGrade || 'B')
+            meetsMinGrade(enriched.grade, minGrade) &&
+            meetsScore &&
+            !hasRecentSameDirectionDelivery(enriched)
           ) {
             pendingExternalDispatches.push(enriched);
           } else if (
             isLiveSignal &&
+            isFocus &&
             enriched.grade === 'BLOCKED' &&
             rawCfg.alerts?.discord?.sessionWebhookUrl &&
             rawCfg.alerts?.discord?.autoSessionAlerts !== false
@@ -789,6 +822,7 @@ export function createMarketHub({ configStore, getDstMode, dataDir, fontsDir = n
     // Generate synthetic bars containing an authentic Sweep + Engulfing/Cemented pattern anchored near live price
     const nowSec = Math.floor(Date.now() / 1000);
     const liveAnchor = quotes[cleanAsset]?.last || null;
+    const simDir = direction === 'Sell' ? 'Sell' : 'Buy';
     const simBars = buildSimulatedSession({
       asset: cleanAsset,
       nowSec,
@@ -796,6 +830,7 @@ export function createMarketHub({ configStore, getDstMode, dataDir, fontsDir = n
       seedShift: liveAnchor ? 1 : Math.floor(Math.random() * 1000) + 1,
       forceSignal: true,
       anchorPrice: liveAnchor,
+      direction: simDir,
     });
     const peerAsset = cleanAsset === 'US100' ? 'SP500' : 'US100';
     const peerBars = buildSimulatedSession({
@@ -805,6 +840,7 @@ export function createMarketHub({ configStore, getDstMode, dataDir, fontsDir = n
       seedShift: 1,
       forceSignal: false,
       anchorPrice: quotes[peerAsset]?.last || null,
+      direction: simDir,
     });
 
     const analysis = analyzeMarket({
@@ -813,7 +849,10 @@ export function createMarketHub({ configStore, getDstMode, dataDir, fontsDir = n
       peerM1Bars: peerBars,
       timeframe: 'M4',
       dstMode,
-      alertConfig: rawCfg.alerts,
+      alertConfig: {
+        ...rawCfg.alerts,
+        ignoreKillzoneForDemo: true,
+      },
     });
 
     const baseSig = analysis.signals[0] || {
